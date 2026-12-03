@@ -4,6 +4,7 @@ import "../styles/Dashboard.css";
 import MetricCard from "../components/MetricCard.jsx";
 import FactBox from "../components/FactBox.jsx";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
+import { API_URL } from "../auth/api";
 
 function App() {
   const [data, setData] = useState({
@@ -14,14 +15,38 @@ function App() {
     co2: 387,
     pH: 8.2
   });
+  const [error, setError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetch("http://127.0.0.1:5000/")
-      .then((res) => res.json())
-      .then((result) => setData(result))
-      .catch((err) => console.log("Error fetching data: ", err));
-  }, []);
+    const controller = new AbortController();
+
+    async function loadDashboardData() {
+      setError("");
+      try {
+        const response = await fetch(`${API_URL.replace(/\/+$/, "")}/`, {
+          signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || "Failed to load environmental data.");
+        }
+        setData((current) => ({ ...current, ...result }));
+      } catch (requestError) {
+        if (requestError.name !== "AbortError") {
+          setError(
+            requestError.message === "Failed to fetch"
+              ? "Could not connect to the environmental data service. Check that the backend is running and try again."
+              : requestError.message
+          );
+        }
+      }
+    }
+
+    loadDashboardData();
+    return () => controller.abort();
+  }, [retryCount]);
 
   return (
     <div className="app full-screen">
@@ -31,7 +56,7 @@ function App() {
         <button 
           className="back-button" 
           onClick={() => navigate("/")}
-          aria-label="Back to student dashboard"
+          aria-label="Back to home"
         >
           ← Back
         </button>
@@ -42,6 +67,22 @@ function App() {
         <p className="subtitle">
           Monitor real-time environmental data and learn how to make a positive impact.
         </p>
+
+        {error && (
+          <div
+            role="alert"
+            className="mx-auto mb-6 max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4 text-red-800"
+          >
+            <p>{error}</p>
+            <button
+              type="button"
+              className="mt-3 rounded-lg bg-red-700 px-4 py-2 font-semibold text-white hover:bg-red-800"
+              onClick={() => setRetryCount((count) => count + 1)}
+            >
+              Try again
+            </button>
+          </div>
+        )}
 
         <div className="metrics-grid">
           <MetricCard

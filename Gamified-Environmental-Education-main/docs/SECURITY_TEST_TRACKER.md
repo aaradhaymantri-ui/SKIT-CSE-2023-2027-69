@@ -4,9 +4,9 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 
 ## Automated test run
 
-**Latest recorded run:** 2026-10-09  
+**Latest recorded run:** 2026-10-22
 **Command (run from `backend`):** `python -m unittest discover -s tests -v`  
-**Result:** 20 passed, 0 failed  
+**Result:** 32 passed, 0 failed
 **Evidence:** `backend/tests/test_security.py`
 
 | Automated coverage | Result |
@@ -23,10 +23,13 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 | Refresh requires CSRF and rotates refresh/access tokens | Pass |
 | Refresh rejects an untrusted origin | Pass |
 | Logout revokes the refresh session | Pass |
-| Student is blocked from teacher-only dashboard API | Pass |
-| Student cannot complete a mission from another class | Pass |
-| Teacher signup requires an invitation code | Pass |
-| Valid configured invitation permits teacher signup | Pass |
+| Signup requires Supabase verification and always creates a regular user | Pass |
+| Legacy account migration preserves account data and admin access | Pass |
+| User mission access works without legacy class/role checks | Pass |
+| Legacy teacher mission API is removed | Pass |
+| Admin login is separate from regular user login | Pass |
+| Admin user management rejects regular users | Pass |
+| Admin can manage user status/role but cannot remove the final active admin | Pass |
 | Signup rejects short passwords | Pass |
 | Signup rejects non-object JSON | Pass |
 | Dashboard upstream errors do not leak details | Pass |
@@ -35,6 +38,7 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 ## Manual/browser checks
 
 These complement automated tests; they are **not** considered covered by the automated pass above. Re-run them after auth/UI changes.
+M1–M7 below are historical observations from 2026-10-09, before the role and route cleanup on 2026-10-22; they have not been re-verified against the current UI.
 
 | ID | Check | Status | Run date | Evidence / notes |
 |---|---|---|---|---|
@@ -43,7 +47,7 @@ These complement automated tests; they are **not** considered covered by the aut
 | M3 | Simulate an expired access response; confirm a protected request refreshes and retries successfully | Pass | 2026-10-09 | Browser intercepted the first profile request as 401; auth client refreshed and retried; second request returned 200. |
 | M4 | Sign out; confirm the UI returns to guest state and refresh cannot restore the session | Pass | 2026-10-09 | Logout returned browser to `/signin`, cleared localStorage/cookies; `/auth/csrf` returned 401. |
 | M5 | Inspect cookie attributes: refresh is HttpOnly and SameSite=Lax; production uses Secure | Pass | 2026-10-09 | Backend Set-Cookie headers verified; production-mode test confirms Secure; browser can see only CSRF cookie, not HttpOnly refresh cookie. |
-| M6 | Try a teacher-only page as a student and a student-only page as a teacher | Pass | 2026-10-09 | Student redirected from `/teacherdashboard`; teacher redirected from `/studentdashboard`. |
+| M6 | Confirm legacy role-specific dashboards are absent and admin-only routes reject normal users | Not run | — | Replaces the retired teacher/student route check. |
 | M7 | Attempt sign-in from an untrusted origin and check API/browser rejection | Pass | 2026-10-09 | Live API returned no CORS allow-origin header for untrusted preflight; automated sign-in/refresh origin tests also pass. |
 
 ## Run history
@@ -52,6 +56,7 @@ These complement automated tests; they are **not** considered covered by the aut
 |---|---|---|---|---|---|
 | 2026-10-07 | Development run | Working tree | 18 passed, 0 failed | None recorded | Automated run only; manual/browser checks remain. |
 | 2026-10-09 | Development run | Working tree | 20 passed, 0 failed | M1–M7 passed | UI login/restore/refresh retry/role redirects/logout and cookie/CORS checks verified; browser retry was verified by intercepting a 401; expired JWT rejection is covered by an automated test. |
+| 2026-10-22 | Development run | Working tree | 32 passed, 0 failed | None recorded | Account-role migration, OTP-gated registration, generic missions, separate admin login, and admin user-management permissions verified by automated tests. |
 
 ## Updating this tracker
 

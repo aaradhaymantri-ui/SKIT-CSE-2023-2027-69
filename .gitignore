@@ -4,6 +4,7 @@ __pycache__/
 db.sqlite3
 users.db
 .env
+.env.local
 .env.*
 !.env.example
 node_modules/

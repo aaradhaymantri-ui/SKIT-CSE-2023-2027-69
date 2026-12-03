@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import PropTypes from 'prop-types';
-import StudHeader from '../components/StudHeader';
+import AccountHeader from '../components/AccountHeader';
 import { Link } from 'react-router-dom';
 import AnimatedBackground from '../components/AnimatedBackground.jsx';
 
@@ -13,7 +13,7 @@ function NavigationSection() {
       <div className="max-w-6xl mx-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-8">
-            <Link to="/studentdashboard" className="nav-link">
+            <Link to="/dashboard" className="nav-link">
               Dashboard
             </Link>
             <Link to="/games" className="nav-link active">
@@ -21,9 +21,6 @@ function NavigationSection() {
             </Link>
             <Link to="/learntopics" className="nav-link">
               Learn
-            </Link>
-            <Link to="/leaderboard" className="nav-link">
-              Leaderboard
             </Link>
             <Link to="/profile" className="nav-link">
               Profile
@@ -102,7 +99,7 @@ export default function Games() {
     <div className="min-h-screen font-sans relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <AnimatedBackground />
       <div className="flex flex-col relative z-10">
-        <StudHeader user={user} activeTab={activeTab} />
+        <AccountHeader user={user} activeTab={activeTab} />
         <NavigationSection />
         <main
           className="flex-1 bg-transparent rounded-t-3xl -mt-4 pt-8"
