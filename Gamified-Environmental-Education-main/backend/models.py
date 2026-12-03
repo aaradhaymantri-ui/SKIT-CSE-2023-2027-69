@@ -16,7 +16,9 @@ class User(db.Model):
     school = db.Column(db.String(100))
     class_name = db.Column(db.String(50))
     password_hash = db.Column(db.String(256))
-    role = db.Column(db.String(20), nullable=False, default="student")
+    role = db.Column(db.String(20), nullable=False, default="user")
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    is_super_admin = db.Column(db.Boolean, nullable=False, default=False)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -24,18 +26,34 @@ class User(db.Model):
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
 
+    def auto_username(self):
+        if self.username and self.username.strip():
+            return self.username.strip()
+        base = "".join(ch for ch in self.name.lower() if ch.isalnum() or ch in "-_ ")
+        base = base.strip().replace(" ", "-")
+        if not base:
+            base = "user"
+        candidate = base[:40]
+        count = 2
+        while db.session.query(User.id).filter(
+            db.func.lower(User.username) == candidate.lower(),
+            User.id != self.id,
+        ).first():
+            suffix = f"-{count}"
+            candidate = f"{base[:40-len(suffix)]}{suffix}"
+            count += 1
+        self.username = candidate
+        return self.username
+
     def to_dict(self):
         return {
             "id": self.id,
             "name": self.name,
-            "username": self.username,
             "email": self.email,
             "phone": self.phone,
-            "roll_number": self.roll_number,
-            "school": self.school,
-            "class_name": self.class_name,
-            "role": self.role
-            # Removed password_hash for security!
+            "role": "admin" if self.role == "admin" else "user",
+            "is_active": self.is_active,
+            "is_super_admin": self.is_super_admin,
         }
 
 
@@ -58,8 +76,6 @@ class Mission(db.Model):
             "description": self.description,
             "frequency": self.frequency,
             "points": self.points,
-            "className": self.class_name,
-            "school": self.school,
             "createdAt": self.created_at.isoformat()
         }
 
@@ -67,13 +83,13 @@ class Mission(db.Model):
 class MissionCompletion(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     mission_id = db.Column(db.Integer, db.ForeignKey("mission.id"), nullable=False)
-    student_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    user_id = db.Column("student_id", db.Integer, db.ForeignKey("user.id"), nullable=False)
     period_key = db.Column(db.String(10), nullable=False)
     reflection = db.Column(db.String(500), nullable=False)
     points_earned = db.Column(db.Integer, nullable=False)
     completed_at = db.Column(db.DateTime, nullable=False, server_default=db.func.now())
     mission = db.relationship("Mission")
-    student = db.relationship("User")
+    user = db.relationship("User")
     __table_args__ = (
         db.UniqueConstraint("mission_id", "student_id", "period_key"),
     )

@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import StudHeader from './StudHeader';
+import React from "react";
+import AccountHeader from './AccountHeader';
 import { Link } from "react-router-dom";
 import AnimatedBackground from "./AnimatedBackground.jsx";
 
@@ -10,10 +10,9 @@ function NavigationSection() {
       <div className="max-w-6xl mx-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-8">
-            <Link to="/studentdashboard" className="nav-link">Dashboard</Link>
+            <Link to="/dashboard" className="nav-link">Dashboard</Link>
             <Link to="/games" className="nav-link">Games</Link>
             <Link to="/learntopics" className="nav-link active">Learn</Link>
-            <Link to="/leaderboard" className="nav-link">Leaderboard</Link>
             <Link to="/profile" className="nav-link">Profile</Link>
           </div>
           <div className="flex items-center space-x-4">
@@ -38,14 +37,13 @@ const topicEmojis = {
 };
 
 export default function TopicsPage({ topics, onTopicSelect }) {
-  const [activeTab, setActiveTab] = useState("learn");
   const user = { name: "Ruchikesha", ecoPoints: 1250 };
 
   return (
     <div className="min-h-screen font-sans relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <AnimatedBackground />
       <div className="flex flex-col relative z-10">
-        <StudHeader user={user} activeTab={activeTab} />
+        <AccountHeader user={user} />
         <NavigationSection />
         <main className="flex-1 bg-transparent rounded-t-3xl -mt-4 pt-8" style={{ background: 'linear-gradient(135deg, rgba(16,185,129,0.02), rgba(6,182,212,0.02))' }}>
           <div className="container mx-auto px-6 py-6 space-y-6" style={{ maxWidth: '1200px' }}>

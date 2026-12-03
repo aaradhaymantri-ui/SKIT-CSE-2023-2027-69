@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
-import StudHeader from "../components/StudHeader";
+import AccountHeader from "../components/AccountHeader";
 import { API_URL, authFetch } from "../auth/api";
 const emptyStats = { points: 0, completedCount: 0, streak: 0 };
 
@@ -31,14 +31,12 @@ export default function Profile() {
         if (cancelled) return;
         setProfile(data.user);
 
-        if (data.user.role === "student") {
-          const missionResponse = await authFetch(`${API_URL}/missions`);
-          const missionData = await missionResponse.json();
-          if (!missionResponse.ok) {
-            throw new Error(missionData.error || "Could not load your eco progress.");
-          }
-          if (!cancelled) setStats(missionData.stats);
+        const missionResponse = await authFetch(`${API_URL}/missions`);
+        const missionData = await missionResponse.json();
+        if (!missionResponse.ok) {
+          throw new Error(missionData.error || "Could not load your eco progress.");
         }
+        if (!cancelled) setStats(missionData.stats);
       } catch (loadError) {
         console.error("Could not load signed-in profile.", loadError);
         if (!cancelled) setError(loadError.message);
@@ -59,11 +57,11 @@ export default function Profile() {
     <div className="min-h-screen font-sans relative" style={{ background: "var(--bg)", color: "var(--text)" }}>
       <AnimatedBackground />
       <div className="relative z-10 mx-auto max-w-6xl px-4 pb-10">
-        <StudHeader user={headerUser} activeTab="profile" />
+        <AccountHeader user={headerUser} activeTab="profile" />
         <nav className="mt-4 flex flex-wrap gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
-          <Link to={profile?.role === "teacher" ? "/teacherdashboard" : "/studentdashboard"} className="nav-link">Dashboard</Link>
-          {profile?.role === "student" && <Link to="/games" className="nav-link">Games</Link>}
-          {profile?.role === "student" && <Link to="/learntopics" className="nav-link">Learn</Link>}
+          <Link to="/dashboard" className="nav-link">Dashboard</Link>
+          <Link to="/games" className="nav-link">Games</Link>
+          <Link to="/learntopics" className="nav-link">Learn</Link>
           <span className="nav-link active" aria-current="page">Profile</span>
         </nav>
 
@@ -91,10 +89,6 @@ export default function Profile() {
                 </div>
                 <dl className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {[
-                    ["Username", profile.username],
-                    ["School", profile.school],
-                    ["Class", profile.class_name],
-                    ["Roll number", profile.roll_number],
                     ["Phone", profile.phone],
                     ["Email", profile.email],
                   ].map(([label, value]) => (
@@ -106,25 +100,23 @@ export default function Profile() {
                 </dl>
               </section>
 
-              {profile.role === "student" && (
-                <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
-                  <h2 className="text-xl font-bold">Your eco progress</h2>
-                  <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>These totals belong to your signed-in account.</p>
-                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    {[
-                      ["Eco-points", stats.points, "🌱"],
-                      ["Missions completed", stats.completedCount, "✅"],
-                      ["Day streak", `${stats.streak} 🔥`, "📅"],
-                    ].map(([label, value, icon]) => (
-                      <div key={label} className="rounded-2xl p-5 text-center" style={{ background: "rgba(22,163,74,0.07)" }}>
-                        <div className="text-2xl">{icon}</div>
-                        <div className="mt-2 text-2xl font-bold" style={{ color: "var(--primary)" }}>{value}</div>
-                        <div className="text-sm" style={{ color: "var(--muted)" }}>{label}</div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
+              <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+                <h2 className="text-xl font-bold">Your eco progress</h2>
+                <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>These totals belong to your signed-in account.</p>
+                <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  {[
+                    ["Eco-points", stats.points, "🌱"],
+                    ["Missions completed", stats.completedCount, "✅"],
+                    ["Day streak", `${stats.streak} 🔥`, "📅"],
+                  ].map(([label, value, icon]) => (
+                    <div key={label} className="rounded-2xl p-5 text-center" style={{ background: "rgba(22,163,74,0.07)" }}>
+                      <div className="text-2xl">{icon}</div>
+                      <div className="mt-2 text-2xl font-bold" style={{ color: "var(--primary)" }}>{value}</div>
+                      <div className="text-sm" style={{ color: "var(--muted)" }}>{label}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
             </>
           )}
         </main>

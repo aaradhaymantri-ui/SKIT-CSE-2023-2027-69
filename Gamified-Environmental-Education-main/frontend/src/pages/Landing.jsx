@@ -1,8 +1,17 @@
 import React from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
+import { useAuth } from "../auth/AuthContext";
 
 function Landing() {
+  const navigate = useNavigate();
+  const { startDemo } = useAuth();
+
+  const handleDemoEnter = () => {
+    startDemo();
+    navigate("/dashboard");
+  };
+
   return (
     <div className="landing">
       <AnimatedBackground />
@@ -18,10 +27,10 @@ function Landing() {
         </p>
         <div className="landing-cta">
           <Link to="/signup" className="btn btn-primary">Get Started</Link>
-          <Link to="/studentdashboard" className="btn btn-ghost">View Dashboard</Link>
+          <button type="button" onClick={handleDemoEnter} className="btn btn-ghost">Open Demo Dashboard</button>
         </div>
         <div className="landing-foot">
-          <span>Trusted by students and teachers</span>
+          <span>Trusted by learners</span>
           <span className="dots">• • •</span>
           <span>Built for the planet</span>
         </div>

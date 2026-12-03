@@ -1,15 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const puzzles = [
   {
     topic: "Water & Earth",
     words: [
-      { word: "GLACIER", clue: "A large, slow-moving body of ice.", startX: 4, startY: 0, orientation: "across", explanation: "Glaciers are the largest reservoirs of fresh water on Earth." },
-      { word: "EROSION", clue: "The process of soil being worn away by wind or water.", startX: 0, startY: 0, orientation: "down", explanation: "Erosion is a natural process that shapes landscapes, but can be accelerated by human activities like deforestation." },
-      { word: "FOSSIL", clue: "The preserved remains of a plant or animal from long ago.", startX: 0, startY: 5, orientation: "across", explanation: "Fossils provide key evidence about the history of life on Earth and show how species have evolved." },
-      { word: "WETLAND", clue: "An area of land covered in water, like a swamp or marsh.", startX: 6, startY: 1, orientation: "down", explanation: "Wetlands are vital for biodiversity and act as natural filters for pollutants." },
-      { word: "AQUIFER", clue: "An underground layer of rock that holds water.", startX: 0, startY: 9, orientation: "across", explanation: "Aquifers are a major source of groundwater, which is an essential resource for drinking and agriculture." },
-      { word: "GEOTHERMAL", clue: "Energy from the natural heat inside the Earth.", startX: 10, startY: 2, orientation: "down", explanation: "Geothermal energy is a renewable and sustainable power source that uses the heat from the Earth's core." }
+      { word: "GLACIER", clue: "A large, slow-moving body of ice.", clueNumber: 2, startX: 4, startY: 0, orientation: "across", explanation: "Glaciers are the largest reservoirs of fresh water on Earth." },
+      { word: "EROSION", clue: "The process of soil being worn away by wind or water.", clueNumber: 1, startX: 0, startY: 0, orientation: "down", explanation: "Erosion is a natural process that shapes landscapes, but can be accelerated by human activities like deforestation." },
+      { word: "FOSSIL", clue: "The preserved remains of a plant or animal from long ago.", clueNumber: 5, startX: 1, startY: 4, orientation: "across", explanation: "Fossils provide key evidence about the history of life on Earth and show how species have evolved." },
+      { word: "WETLAND", clue: "An area of land covered in water, like a swamp or marsh.", clueNumber: 3, startX: 6, startY: 1, orientation: "down", explanation: "Wetlands are vital for biodiversity and act as natural filters for pollutants." },
+      { word: "AQUIFER", clue: "An underground layer of rock that holds water.", clueNumber: 6, startX: 0, startY: 9, orientation: "across", explanation: "Aquifers are a major source of groundwater, which is an essential resource for drinking and agriculture." },
+      { word: "GEOTHERMAL", clue: "Energy from the natural heat inside the Earth.", clueNumber: 4, startX: 10, startY: 2, orientation: "down", explanation: "Geothermal energy is a renewable and sustainable power source that uses the heat from the Earth's core." }
     ],
   },
 ];
@@ -28,16 +28,6 @@ export default function Puzzle() {
   const timerRef = useRef(null);
   const [availableWords, setAvailableWords] = useState([]);
   const [explanationMessage, setExplanationMessage] = useState(null);
-
-  useEffect(() => {
-    if (!allPuzzlesCompleted) {
-      initializePuzzle();
-      startTimer();
-    } else {
-      stopTimer();
-    }
-    return () => clearInterval(timerRef.current);
-  }, [currentPuzzleIndex, allPuzzlesCompleted]);
 
   const startTimer = () => {
     clearInterval(timerRef.current);
@@ -59,21 +49,18 @@ export default function Puzzle() {
     return true;
   };
 
-  const initializePuzzle = () => {
+  const initializePuzzle = useCallback(() => {
     const words = puzzles[currentPuzzleIndex].words;
     const newGrid = Array.from({ length: gridSize }, () =>
       Array(gridSize).fill(null)
     );
-    let clueNumber = 1;
 
     setSelectedWord(null);
     setChosenOption(null);
     setPuzzleSolved(false);
     setAvailableWords(words.map((w) => w.word.toUpperCase()).sort());
 
-    const wordsWithClueNumbers = words.map((w) => ({ ...w }));
-
-    wordsWithClueNumbers.forEach((wordObj) => {
+    words.forEach((wordObj) => {
       const word = wordObj.word.toUpperCase();
       const startX = wordObj.startX;
       const startY = wordObj.startY;
@@ -92,15 +79,23 @@ export default function Puzzle() {
           };
         }
         if (i === 0) {
-          newGrid[y][x].clueNumber = clueNumber;
-          wordObj.clueNumber = clueNumber;
+          newGrid[y][x].clueNumber = wordObj.clueNumber;
         }
       }
-      clueNumber++;
     });
 
     setGrid(newGrid);
-  };
+  }, [currentPuzzleIndex]);
+
+  useEffect(() => {
+    if (!allPuzzlesCompleted) {
+      initializePuzzle();
+      startTimer();
+    } else {
+      stopTimer();
+    }
+    return () => clearInterval(timerRef.current);
+  }, [currentPuzzleIndex, allPuzzlesCompleted, initializePuzzle]);
 
   const handleCellClick = (x, y) => {
     const cellData = grid[y][x];

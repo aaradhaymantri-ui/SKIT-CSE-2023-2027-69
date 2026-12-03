@@ -1,10 +1,17 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { restoreSession, signIn as authenticate, signOut as endSession } from "./api";
+import {
+  DEMO_USER,
+  isDemoMode,
+  restoreSession,
+  setDemoMode,
+  signIn as authenticate,
+  signOut as endSession,
+} from "./api";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => (isDemoMode() ? DEMO_USER : null));
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -13,7 +20,7 @@ export function AuthProvider({ children }) {
     window.addEventListener("ecoquest:session-expired", expireSession);
     restoreSession().then((sessionUser) => {
       if (active) {
-        setUser(sessionUser);
+        setUser(sessionUser || (isDemoMode() ? DEMO_USER : null));
         setLoading(false);
       }
     });
@@ -27,11 +34,20 @@ export function AuthProvider({ children }) {
     user,
     loading,
     signIn: async (email, password) => {
+      if (isDemoMode()) {
+        setUser(DEMO_USER);
+        return DEMO_USER;
+      }
       const signedInUser = await authenticate(email, password);
       setUser(signedInUser);
       return signedInUser;
     },
+    startDemo: () => {
+      setDemoMode(true);
+      setUser(DEMO_USER);
+    },
     signOut: async () => {
+      setDemoMode(false);
       await endSession();
       setUser(null);
     },

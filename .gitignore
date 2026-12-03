@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 db.sqlite3
 .env
+.env.local
 media/
 staticfiles/
 /Gamified-Environmental-Education-main/backend/users.db

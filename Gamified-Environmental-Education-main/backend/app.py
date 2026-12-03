@@ -1,5 +1,5 @@
 # app.py
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from functools import wraps
 from datetime import timezone
 import hashlib
@@ -9,13 +9,16 @@ import re
 import secrets
 import urllib.parse
 
+from dotenv import load_dotenv
 from flask import Flask, g, request, jsonify
 from flask_cors import CORS
-from sqlalchemy import and_, desc, func, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 import jwt
 from models import db, AuthSession, Mission, MissionCompletion, User
 import requests
+
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env.local"))
 
 
 def get_security_settings(environ=None):
@@ -60,15 +63,10 @@ def get_security_settings(environ=None):
         ):
             raise RuntimeError(f"Invalid CORS origin: {origin}")
 
-    teacher_signup_code = environ.get("TEACHER_SIGNUP_CODE")
-    if teacher_signup_code and len(teacher_signup_code) < 24:
-        raise RuntimeError("TEACHER_SIGNUP_CODE must be at least 24 characters")
-
     return {
         "secret_key": secret_key,
         "cors_origins": cors_origins,
         "debug": environ.get("FLASK_DEBUG") == "1" and not is_production,
-        "teacher_signup_code": teacher_signup_code,
         "cookie_secure": is_production,
     }
 
@@ -77,9 +75,13 @@ security_settings = get_security_settings()
 app = Flask(__name__)
 app.config["SECRET_KEY"] = security_settings["secret_key"]
 app.config["DEBUG"] = security_settings["debug"]
-app.config["TEACHER_SIGNUP_CODE"] = security_settings["teacher_signup_code"]
 app.config["COOKIE_SECURE"] = security_settings["cookie_secure"]
 app.config["CORS_ORIGINS"] = security_settings["cors_origins"]
+app.config["ROOT_ADMIN_EMAIL"] = os.environ.get(
+    "ROOT_ADMIN_EMAIL", "aaradhaymantri@gmail.com"
+).strip().lower()
+if not app.config["ROOT_ADMIN_EMAIL"]:
+    raise RuntimeError("ROOT_ADMIN_EMAIL must be configured")
 CORS(
     app,
     resources={
@@ -87,7 +89,7 @@ CORS(
             "origins": security_settings["cors_origins"],
             "supports_credentials": True,
             "allow_headers": ["Content-Type", "Authorization", "X-CSRF-Token"],
-            "methods": ["GET", "POST", "OPTIONS"],
+            "methods": ["GET", "POST", "PATCH", "OPTIONS"],
         }
     },
 )
@@ -99,6 +101,38 @@ def add_security_headers(response):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
+
+
+def verify_supabase_email_token(access_token, expected_email):
+    supabase_url = (
+        os.environ.get("SUPABASE_URL") or os.environ.get("VITE_SUPABASE_URL", "")
+    ).rstrip("/")
+    supabase_anon_key = (
+        os.environ.get("SUPABASE_ANON_KEY")
+        or os.environ.get("VITE_SUPABASE_ANON_KEY", "")
+    )
+    if not supabase_url or not supabase_anon_key:
+        raise RuntimeError("Supabase signup verification is not configured")
+
+    response = requests.get(
+        f"{supabase_url}/auth/v1/user",
+        headers={
+            "apikey": supabase_anon_key,
+            "Authorization": f"Bearer {access_token}",
+        },
+        timeout=5,
+    )
+    if response.status_code != 200:
+        response.raise_for_status()
+        return False
+
+    user = response.json()
+    return (
+        isinstance(user, dict)
+        and isinstance(user.get("email"), str)
+        and user["email"].strip().lower() == expected_email.strip().lower()
+        and bool(user.get("email_confirmed_at"))
+    )
 
 
 def hash_token(token):
@@ -240,31 +274,82 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 # Initialize the database with the app
 db.init_app(app)
 
-# Create database tables inside the application context
-with app.app_context():
-    db.create_all()
+def migrate_legacy_accounts():
     user_columns = {column["name"] for column in inspect(db.engine).get_columns(User.__tablename__)}
     user_table = db.engine.dialect.identifier_preparer.quote(User.__tablename__)
     if "role" not in user_columns:
         db.session.execute(text(
-            f"ALTER TABLE {user_table} ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'student'"
+            f"ALTER TABLE {user_table} ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'"
         ))
     if "username" not in user_columns:
         db.session.execute(text(
             f"ALTER TABLE {user_table} ADD COLUMN username VARCHAR(50)"
         ))
+    if "is_active" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
+        ))
+    if "is_super_admin" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN is_super_admin BOOLEAN NOT NULL DEFAULT 0"
+        ))
     db.session.commit()
-    for legacy_user in User.query.filter(
-        (User.username.is_(None)) | (User.username == "")
-    ).all():
-        legacy_user.username = f"eco{legacy_user.id}"
+    for user in User.query.all():
+        if user.role not in ("user", "admin"):
+            user.role = "user"
+        if user.email.strip().lower() == app.config["ROOT_ADMIN_EMAIL"]:
+            user.role = "admin"
+            user.is_active = True
+            user.is_super_admin = True
+        if not user.username or not user.username.strip():
+            user.auto_username()
+        if user.is_active is None:
+            user.is_active = True
     db.session.commit()
+
+
+# Create database tables and migrate existing accounts without dropping records.
+with app.app_context():
+    db.create_all()
+    migrate_legacy_accounts()
 
 # --- CONFIGURATION ---
 LAT = 12.9716   # Bangalore
 LON = 77.5946
 
 # --- ROUTES ---
+
+def require_authenticated_user(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        scheme, separator, token = request.headers.get(
+            "Authorization", ""
+        ).partition(" ")
+        if scheme.lower() != "bearer" or not separator or not token:
+            return jsonify({"error": "Sign in to access this information"}), 401
+        try:
+            token_data = jwt.decode(
+                token,
+                app.config["SECRET_KEY"],
+                algorithms=["HS256"],
+                issuer=JWT_ISSUER,
+                audience=JWT_AUDIENCE,
+            )
+        except jwt.InvalidTokenError:
+            return jsonify({"error": "Session expired; please sign in again"}), 401
+
+        user_id = token_data.get("sub") if isinstance(token_data, dict) else None
+        if not isinstance(user_id, str) or not user_id.isdecimal():
+            return jsonify({"error": "Invalid session; please sign in again"}), 401
+        user = db.session.get(User, int(user_id))
+        if not user:
+            return jsonify({"error": "User not found"}), 401
+        if not user.is_active:
+            return jsonify({"error": "This account is inactive"}), 403
+        g.current_user = user
+        return view(*args, **kwargs)
+    return wrapped
+
 
 @app.route('/', methods=['GET'])
 def dashboard():
@@ -310,14 +395,15 @@ def signup():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "No data provided"}), 400
+    authorization = request.headers.get("Authorization", "")
+    scheme, separator, access_token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not separator or not access_token.strip():
+        return jsonify({"error": "Verify your email before creating an account"}), 401
 
     name = data.get("name")
-    username = data.get("username")
     phone = data.get("phone")
     email = data.get("email")
-    class_name = data.get("className")
-    school = data.get("school")
-    role = data.get("role", "student")
+
     if not isinstance(name, str) or not name.strip():
         return jsonify({"error": "Name is required"}), 400
     name = " ".join(name.split())
@@ -325,13 +411,8 @@ def signup():
         r"[^\W\d_]+(?:[ '\u2019.-][^\W\d_]+)*", name, re.UNICODE
     ):
         return jsonify({"error": "Enter a valid name using letters and name separators only"}), 400
-    if not isinstance(username, str) or not 3 <= len(username.strip()) <= 30:
-        return jsonify({"error": "Username must be between 3 and 30 characters"}), 400
-    username = username.strip().lower()
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", username):
-        return jsonify({"error": "Username may only contain letters, numbers, underscores, and hyphens"}), 400
-    if not isinstance(phone, str) or not re.fullmatch(r"[0-9]{10}", phone):
-        return jsonify({"error": "Phone number must contain exactly 10 digits"}), 400
+    if not isinstance(phone, str) or not re.fullmatch(r"\+91[6-9][0-9]{9}", phone):
+        return jsonify({"error": "Phone number must be a valid Indian mobile number in +91 format"}), 400
     if not isinstance(email, str) or not email.strip():
         return jsonify({"error": "Email is required"}), 400
     email = email.strip().lower()
@@ -343,55 +424,26 @@ def signup():
     )
     if len(email) > 100 or not re.fullmatch(email_pattern, email):
         return jsonify({"error": "Enter a valid email address"}), 400
-    if not isinstance(class_name, str) or not class_name.strip():
-        return jsonify({"error": "Class is required"}), 400
-    class_name = class_name.strip()
-    if len(class_name) > 50:
-        return jsonify({"error": "Class must be 50 characters or fewer"}), 400
-    if not isinstance(school, str) or not school.strip():
-        return jsonify({"error": "School is required"}), 400
-    school = school.strip()
-    if len(school) > 100:
-        return jsonify({"error": "School must be 100 characters or fewer"}), 400
-    roll_number = data.get("rollNumber")
-    if role == "student" and (
-        not isinstance(roll_number, str) or not roll_number.strip()
-    ):
-        return jsonify({"error": "Roll number is required for student accounts"}), 400
-    if roll_number is not None and not isinstance(roll_number, str):
-        return jsonify({"error": "Roll number must be text"}), 400
-    if isinstance(roll_number, str):
-        roll_number = roll_number.strip() or None
-        if roll_number and len(roll_number) > 50:
-            return jsonify({"error": "Roll number must be 50 characters or fewer"}), 400
-    if role not in ("student", "teacher"):
-        return jsonify({"error": "Role must be student or teacher"}), 400
-    if role == "teacher":
-        configured_code = app.config["TEACHER_SIGNUP_CODE"]
-        supplied_code = data.get("teacherSignupCode")
-        if (
-            not configured_code
-            or not isinstance(supplied_code, str)
-            or not hmac.compare_digest(supplied_code, configured_code)
-        ):
-            return jsonify({"error": "A valid teacher invitation code is required"}), 403
+    try:
+        if not verify_supabase_email_token(access_token.strip(), email):
+            return jsonify({"error": "Verify this email address before signing up"}), 401
+    except (requests.RequestException, RuntimeError, ValueError):
+        app.logger.exception("Unable to verify signup email with Supabase")
+        return jsonify({"error": "Email verification service is unavailable"}), 503
+
     if User.query.filter_by(email=email).first():
         return jsonify({"error": "Email already exists"}), 409
-    if User.query.filter(func.lower(User.username) == username).first():
-        return jsonify({"error": "Username already exists"}), 409
 
     new_user = User(
         name=name,
-        username=username,
         phone=phone,
         email=email,
-        roll_number=roll_number,
-        school=school,
-        class_name=class_name,
-        role=role,
+        role="admin" if email == app.config["ROOT_ADMIN_EMAIL"] else "user",
+        is_active=True,
+        is_super_admin=email == app.config["ROOT_ADMIN_EMAIL"],
     )
-    
-    # Ensure password is provided before hashing
+    new_user.auto_username()
+
     password = data.get('password')
     if not isinstance(password, str) or not 8 <= len(password) <= 128:
         return jsonify({"error": "Password must be between 8 and 128 characters"}), 400
@@ -417,7 +469,7 @@ def signin():
 
     user = User.query.filter_by(email=data.get("email").strip().lower()).first()
 
-    if user and user.check_password(data.get("password")):
+    if user and user.is_active and user.check_password(data.get("password")):
         refresh_cookie, csrf_token = create_refresh_session(user)
         response = jsonify({
             "message": "Signin successful",
@@ -428,6 +480,59 @@ def signin():
         return set_auth_cookies(response, refresh_cookie, csrf_token), 200
     
     return jsonify({"error": "Invalid email or password"}), 401
+
+
+@app.route('/admin/users', methods=['GET'])
+@require_authenticated_user
+def admin_users():
+    if g.current_user.role != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+    return jsonify({"users": [user.to_dict() for user in User.query.order_by(User.name).all()]})
+
+
+@app.route('/admin/users/<int:user_id>', methods=['PATCH'])
+@require_authenticated_user
+def update_admin_user(user_id):
+    if g.current_user.role != "admin":
+        return jsonify({"error": "Admin access required"}), 403
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"error": "Provide a user status or role to update"}), 400
+    if set(data) - {"is_active", "role"}:
+        return jsonify({"error": "Only account status and role can be updated"}), 400
+    if "is_active" in data and not isinstance(data["is_active"], bool):
+        return jsonify({"error": "is_active must be a boolean"}), 400
+    if "role" in data and data["role"] not in {"user", "admin"}:
+        return jsonify({"error": "Role must be user or admin"}), 400
+    if "role" in data and not g.current_user.is_super_admin:
+        return jsonify({"error": "Only the top-level admin can change account roles"}), 403
+    if user.is_super_admin:
+        return jsonify({"error": "The top-level admin account cannot be changed"}), 400
+    if not g.current_user.is_super_admin and user.role == "admin":
+        return jsonify({"error": "Only the top-level admin can manage admin accounts"}), 403
+    if user.id == g.current_user.id and data.get("is_active") is False:
+        return jsonify({"error": "You cannot deactivate your own admin account"}), 400
+    if user.id == g.current_user.id and data.get("role", user.role) != "admin":
+        return jsonify({"error": "You cannot remove your own admin access"}), 400
+
+    becomes_active_admin = (
+        data.get("role", user.role) == "admin"
+        and data.get("is_active", user.is_active)
+    )
+    if user.role == "admin" and user.is_active and not becomes_active_admin:
+        active_admin_count = User.query.filter_by(role="admin", is_active=True).count()
+        if active_admin_count <= 1:
+            return jsonify({"error": "At least one active admin account must remain"}), 400
+
+    if "is_active" in data:
+        user.is_active = data["is_active"]
+    if "role" in data:
+        user.role = data["role"]
+    db.session.commit()
+    return jsonify({"message": "User updated", "user": user.to_dict()})
 
 
 @app.route("/auth/csrf", methods=["GET"])
@@ -474,8 +579,10 @@ def refresh_access_token():
         return jsonify({"error": "Invalid CSRF token or request origin"}), 403
 
     user = db.session.get(User, session.user_id)
-    if not user:
-        return clear_auth_cookies(jsonify({"error": "User not found"})), 401
+    if not user or not user.is_active:
+        session.revoked_at = datetime.utcnow()
+        db.session.commit()
+        return clear_auth_cookies(jsonify({"error": "This account is inactive"})), 401
 
     new_refresh_secret = secrets.token_urlsafe(48)
     new_csrf_token = derive_csrf_token(session.id, new_refresh_secret)
@@ -528,50 +635,8 @@ def mission_period_key(frequency, current_date=None):
     return f"{iso_year}-W{iso_week:02d}"
 
 
-def require_authenticated_user(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        scheme, separator, token = request.headers.get(
-            "Authorization", ""
-        ).partition(" ")
-        if scheme.lower() != "bearer" or not separator or not token:
-            return jsonify({"error": "Sign in to access this information"}), 401
-        try:
-            token_data = jwt.decode(
-                token,
-                app.config["SECRET_KEY"],
-                algorithms=["HS256"],
-                issuer=JWT_ISSUER,
-                audience=JWT_AUDIENCE,
-            )
-        except jwt.InvalidTokenError:
-            return jsonify({"error": "Session expired; please sign in again"}), 401
-
-        user_id = token_data.get("sub") if isinstance(token_data, dict) else None
-        if not isinstance(user_id, str) or not user_id.isdecimal():
-            return jsonify({"error": "Invalid session; please sign in again"}), 401
-        user = db.session.get(User, int(user_id))
-        if not user:
-            return jsonify({"error": "User not found"}), 401
-        g.current_user = user
-        return view(*args, **kwargs)
-    return wrapped
-
-
-def require_mission_role(role):
-    def decorator(view):
-        @wraps(view)
-        @require_authenticated_user
-        def wrapped(*args, **kwargs):
-            if g.current_user.role != role:
-                return jsonify({"error": f"A {role} account is required"}), 403
-            return view(*args, **kwargs)
-        return wrapped
-    return decorator
-
-
-def student_mission_stats(student):
-    completions = MissionCompletion.query.filter_by(student_id=student.id).all()
+def user_mission_stats(user):
+    completions = MissionCompletion.query.filter_by(user_id=user.id).all()
     completion_dates = sorted({
         completion.completed_at.date()
         for completion in completions
@@ -596,14 +661,12 @@ def student_mission_stats(student):
 
 
 @app.route("/missions", methods=["GET"])
-@require_mission_role("student")
-def get_student_missions():
-    student = g.current_user
+@require_authenticated_user
+def get_user_missions():
+    user = g.current_user
 
-    missions = Mission.query.filter_by(
-        class_name=student.class_name, school=student.school, active=True
-    ).order_by(Mission.created_at.desc()).all()
-    completions = MissionCompletion.query.filter_by(student_id=student.id).all()
+    missions = Mission.query.filter_by(active=True).order_by(Mission.created_at.desc()).all()
+    completions = MissionCompletion.query.filter_by(user_id=user.id).all()
     completion_lookup = {
         (completion.mission_id, completion.period_key): completion
         for completion in completions
@@ -621,63 +684,27 @@ def get_student_missions():
 
     return jsonify({
         "missions": mission_data,
-        "stats": student_mission_stats(student)
+        "stats": user_mission_stats(user)
     })
 
 
-@app.route("/missions", methods=["POST"])
-@require_mission_role("teacher")
-def create_mission():
-    data = request.get_json(silent=True) or {}
-    teacher = g.current_user
-
-    title = data.get("title")
-    description = data.get("description")
-    frequency = data.get("frequency")
-    points = data.get("points")
-    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 120:
-        return jsonify({"error": "Title is required and must be 120 characters or fewer"}), 400
-    if not isinstance(description, str) or not description.strip() or len(description.strip()) > 1000:
-        return jsonify({"error": "Description is required and must be 1000 characters or fewer"}), 400
-    if frequency not in ("daily", "weekly"):
-        return jsonify({"error": "Frequency must be daily or weekly"}), 400
-    if isinstance(points, bool) or not isinstance(points, int) or not 5 <= points <= 500:
-        return jsonify({"error": "Points must be a whole number between 5 and 500"}), 400
-
-    mission = Mission(
-        title=title.strip(),
-        description=description.strip(),
-        frequency=frequency,
-        points=points,
-        class_name=teacher.class_name,
-        school=teacher.school,
-        created_by=teacher.id
-    )
-    db.session.add(mission)
-    db.session.commit()
-    return jsonify({"mission": mission.to_dict()}), 201
-
-
 @app.route("/missions/<int:mission_id>/complete", methods=["POST"])
-@require_mission_role("student")
+@require_authenticated_user
 def complete_mission(mission_id):
     data = request.get_json(silent=True) or {}
-    student = g.current_user
+    user = g.current_user
 
     reflection = data.get("reflection")
     if not isinstance(reflection, str) or not 10 <= len(reflection.strip()) <= 500:
         return jsonify({"error": "Reflection must be between 10 and 500 characters"}), 400
-    mission = Mission.query.filter_by(
-        id=mission_id, class_name=student.class_name,
-        school=student.school, active=True
-    ).first()
+    mission = Mission.query.filter_by(id=mission_id, active=True).first()
     if not mission:
         return jsonify({"error": "Mission not found"}), 404
 
     period_key = mission_period_key(mission.frequency)
     existing = MissionCompletion.query.filter_by(
         mission_id=mission.id,
-        student_id=student.id,
+        user_id=user.id,
         period_key=period_key
     ).first()
     if existing:
@@ -685,7 +712,7 @@ def complete_mission(mission_id):
 
     completion = MissionCompletion(
         mission_id=mission.id,
-        student_id=student.id,
+        user_id=user.id,
         period_key=period_key,
         reflection=reflection.strip(),
         points_earned=mission.points
@@ -699,99 +726,8 @@ def complete_mission(mission_id):
 
     return jsonify({
         "message": "Mission completed",
-        "stats": student_mission_stats(student)
+        "stats": user_mission_stats(user)
     }), 201
-
-
-@app.route("/teacher/missions", methods=["GET"])
-@require_mission_role("teacher")
-def get_teacher_missions():
-    teacher = g.current_user
-
-    students = User.query.filter_by(
-        class_name=teacher.class_name, school=teacher.school, role="student"
-    ).order_by(User.name).all()
-    missions = Mission.query.filter_by(
-        class_name=teacher.class_name, school=teacher.school, active=True
-    ).order_by(Mission.created_at.desc()).all()
-    student_data = []
-    for student in students:
-        student_data.append({
-            "id": student.id,
-            "name": student.name,
-            "email": student.email,
-            **student_mission_stats(student)
-        })
-
-    mission_data = []
-    for mission in missions:
-        period_key = mission_period_key(mission.frequency)
-        completions = MissionCompletion.query.filter_by(
-            mission_id=mission.id, period_key=period_key
-        ).order_by(MissionCompletion.completed_at.desc()).all()
-        mission_data.append({
-            **mission.to_dict(),
-            "completedCount": len(completions),
-            "studentCount": len(students),
-            "submissions": [{
-                "studentName": completion.student.name,
-                "reflection": completion.reflection,
-                "completedAt": completion.completed_at.isoformat()
-            } for completion in completions]
-        })
-
-    return jsonify({"missions": mission_data, "students": student_data})
-
-
-@app.route("/leaderboard", methods=["GET"])
-@require_mission_role("student")
-def get_leaderboard():
-    period = request.args.get("period", "weekly")
-    today = datetime.utcnow().date()
-    if period == "weekly":
-        period_start = today - timedelta(days=today.weekday())
-    elif period == "monthly":
-        period_start = today.replace(day=1)
-    elif period == "allTime":
-        period_start = None
-    else:
-        return jsonify({"error": "Period must be weekly, monthly, or allTime"}), 400
-
-    current_user = g.current_user
-    completion_join = MissionCompletion.student_id == User.id
-    if period_start is not None:
-        completion_join = and_(
-            completion_join,
-            MissionCompletion.completed_at >= datetime.combine(period_start, time.min)
-        )
-
-    rows = db.session.query(
-        User.id,
-        User.username,
-        func.coalesce(func.sum(MissionCompletion.points_earned), 0).label("points"),
-        func.count(MissionCompletion.id).label("completed_count")
-    ).outerjoin(
-        MissionCompletion, completion_join
-    ).filter(
-        User.role == "student",
-        User.school == current_user.school,
-        User.class_name == current_user.class_name
-    ).group_by(
-        User.id, User.username
-    ).order_by(
-        desc("points"), User.username
-    ).all()
-
-    return jsonify({
-        "bots": [{
-            "id": row.id,
-            "username": row.username,
-            "name": f"BOT {row.username}",
-            "ecoPoints": row.points,
-            "missionsCompleted": row.completed_count,
-            "isCurrentUser": row.id == current_user.id
-        } for row in rows]
-    })
 
 
 @app.route('/profile', methods=['GET'])
@@ -812,7 +748,7 @@ def chat():
         return jsonify({"reply": "Please keep your message under 2000 characters."}), 400
 
     prompt = (
-        "You are EcoBot, an environmental expert for students. "
+        "You are EcoBot, an environmental expert. "
         f"Answer briefly and helpfully: {user_message.strip()}"
     )
     try:

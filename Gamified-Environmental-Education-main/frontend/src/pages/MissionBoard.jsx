@@ -97,11 +97,11 @@ export default function MissionBoard({ onStatsChange }) {
       </div>
 
       {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-      {!user?.email && <p className="mt-5 rounded-xl bg-amber-50 p-4 text-amber-800">Sign in to see missions assigned to your class.</p>}
-      {loading && <p className="mt-5" style={{ color: "var(--muted)" }}>Loading class missions…</p>}
+      {!user?.email && <p className="mt-5 rounded-xl bg-amber-50 p-4 text-amber-800">Sign in to see available missions.</p>}
+      {loading && <p className="mt-5" style={{ color: "var(--muted)" }}>Loading available missions…</p>}
       {!loading && user?.email && missions.length === 0 && !error && (
         <p className="mt-5 rounded-xl p-4" style={{ background: "rgba(22,163,74,0.06)", color: "var(--muted)" }}>
-          No missions have been assigned to your class yet. Check back soon!
+          No missions are available right now. Check back soon!
         </p>
       )}
 

@@ -21,7 +21,7 @@ const Signin = () => {
 
     try {
       const user = await signIn(formData.email, formData.password);
-      navigate(user.role === "teacher" ? "/teacherdashboard" : "/studentdashboard");
+      navigate(user.role === "admin" ? "/admin" : "/dashboard");
     } catch (err) {
       console.error("Error during signin:", err);
       alert(err.message || "Something went wrong!");
