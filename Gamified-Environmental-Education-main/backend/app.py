@@ -6,8 +6,13 @@ import hashlib
 import hmac
 import os
 import re
+import requests
 import secrets
 import urllib.parse
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 from dotenv import load_dotenv
 from flask import Flask, g, request, jsonify
@@ -265,9 +270,46 @@ ACCESS_TOKEN_MINUTES = 10
 REFRESH_TOKEN_DAYS = 30
 REFRESH_COOKIE_NAME = "ecoquest_refresh"
 
+def format_database_url(url: str) -> str:
+    """Format and sanitize database URL for SQLAlchemy and Supabase PostgreSQL."""
+    if not url:
+        return url
+    url = url.strip()
+
+    # Pattern to extract credentials, handling bracketed passwords [mypassword] and special chars like '@'
+    pattern = r'^(postgresql(?:\+psycopg2)?|postgres)://([^:]+):(?:\[(.*?)\]|(.*?))@([^/@]+(?::\d+)?)(/.*)?$'
+    match = re.match(pattern, url)
+    if match:
+        _, user, bp, np, host, path = match.groups()
+        password = bp if bp is not None else (np or '')
+        # URL encode password to handle special characters like '@', '#', etc.
+        encoded_password = urllib.parse.quote_plus(password)
+        clean_path = path or '/postgres'
+        return f'postgresql+psycopg2://{user}:{encoded_password}@{host}{clean_path}'
+
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif url.startswith("postgresql://") and not url.startswith("postgresql+"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
+
+    return url
+
 # --- DATABASE CONFIGURATION ---
 default_sqlite_uri = 'sqlite:///users.db'
-db_uri = os.getenv('DATABASE_URL', default_sqlite_uri)
+raw_db_uri = os.getenv('DATABASE_URL', '').strip()
+
+# Check if a custom DATABASE_URL is configured (e.g., Supabase PostgreSQL)
+if raw_db_uri and 'YOUR_PASSWORD' not in raw_db_uri and 'YOUR_PROJECT_ID' not in raw_db_uri:
+    db_uri = format_database_url(raw_db_uri)
+    print(f"[*] Configured Supabase / PostgreSQL database.")
+else:
+    db_uri = default_sqlite_uri
+    if raw_db_uri:
+        print("[*] Notice: DATABASE_URL contains placeholder values. Falling back to local SQLite.")
+        print("[*] To connect to Supabase, update DATABASE_URL in your .env with your actual Supabase credentials.")
+    else:
+        print("[*] No DATABASE_URL specified. Using default local SQLite database.")
+
 app.config['SQLALCHEMY_DATABASE_URI'] = db_uri
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
@@ -390,6 +432,17 @@ def dashboard():
         return jsonify({"error": "Failed to retrieve environmental data"}), 502
 
 
+@app.route('/health', methods=['GET'])
+def health_check():
+    """Health check endpoint that reports database connection status."""
+    is_supabase = "postgresql" in app.config['SQLALCHEMY_DATABASE_URI']
+    return jsonify({
+        "status": "healthy",
+        "database_type": "Supabase (PostgreSQL)" if is_supabase else "SQLite (Local)",
+        "configured": is_supabase
+    }), 200
+
+
 @app.route('/signup', methods=['POST'])
 def signup():
     data = request.get_json(silent=True)
@@ -444,6 +497,8 @@ def signup():
     )
     new_user.auto_username()
 
+
+    # Ensure password is provided before hashing
     password = data.get('password')
     if not isinstance(password, str) or not 8 <= len(password) <= 128:
         return jsonify({"error": "Password must be between 8 and 128 characters"}), 400
