@@ -6,7 +6,10 @@ import Signup from "./pages/Signup";
 import Dashboard from "./pages/Dashboard";
 import UserDashboard from "./pages/UserDashboard";
 import Profile from "./pages/Profile";
-import Quiz from "./pages/Quiz";
+import QuizPage from "./pages/QuizPage";
+import Challenges from "./pages/Challenges";
+import Leaderboard from "./pages/Leaderboard";
+import RecoverPassword from "./pages/RecoverPassword";
 import DragAndDrop from "./pages/games/DragAndDrop";
 import MemoryMatch from "./pages/games/MemoryMatch";
 import WordPuzzle from "./pages/games/WordPuzzle";
@@ -65,7 +68,10 @@ function App() {
             <Route path="/livedashboard" element={<Dashboard />} />
             <Route path="/dashboard" element={<ProtectedRoute><UserDashboard /></ProtectedRoute>} />
             <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-            <Route path="/quiz" element={<Quiz />} />
+            <Route path="/quiz" element={<ProtectedRoute><QuizPage /></ProtectedRoute>} />
+            <Route path="/challenges" element={<ProtectedRoute><Challenges /></ProtectedRoute>} />
+            <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
+            <Route path="/recover" element={<RecoverPassword />} />
             <Route path="/draganddrop" element={<DragAndDrop />} />
             <Route path="/memorymatch" element={<MemoryMatch />} />
             <Route path="/wordpuzzle" element={<WordPuzzle />} />

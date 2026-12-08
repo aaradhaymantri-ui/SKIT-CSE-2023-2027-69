@@ -7,32 +7,46 @@ import { useAuth } from "../auth/AuthContext";
 export default function AdminPanel() {
   const navigate = useNavigate();
   const { user: currentUser, signOut: endSession } = useAuth();
+  const [tab, setTab] = useState("users"); // 'users' | 'challenges' | 'analytics'
   const [users, setUsers] = useState([]);
+  const [submissions, setSubmissions] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [feedbacks, setFeedbacks] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const loadUsers = async () => {
+  const loadAll = async () => {
     setError("");
     try {
-      const response = await authFetch(`${API_URL}/admin/users`);
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to load users.");
-      }
-      setUsers(data.users || []);
+      const [usersRes, chRes, anaRes] = await Promise.all([
+        authFetch(`${API_URL}/admin/users`),
+        authFetch(`${API_URL}/admin/challenges`),
+        authFetch(`${API_URL}/analytics/admin`),
+      ]);
+      const [usersData, chData, anaData] = await Promise.all([
+        usersRes.json(),
+        chRes.json(),
+        anaRes.json(),
+      ]);
+      if (!usersRes.ok) throw new Error(usersData.error || "Unable to load users.");
+      setUsers(usersData.users || []);
+      if (chRes.ok) setSubmissions(chData.submissions || []);
+      if (anaRes.ok) setAnalytics(anaData);
     } catch (err) {
-      setError(err.message || "Unable to load users.");
+      setError(err.message || "Unable to load admin data.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadUsers();
+    loadAll();
   }, []);
 
   const updateUser = async (userId, updates) => {
+    setError("");
+    setMessage("");
     try {
       const response = await authFetch(`${API_URL}/admin/users/${userId}`, {
         method: "PATCH",
@@ -40,13 +54,46 @@ export default function AdminPanel() {
         body: JSON.stringify(updates),
       });
       const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "User update failed.");
-      }
+      if (!response.ok) throw new Error(data.error || "User update failed.");
       setMessage(`Updated ${data.user.name}.`);
-      await loadUsers();
+      await loadAll();
     } catch (err) {
       setError(err.message || "User update failed.");
+    }
+  };
+
+  const reviewSubmission = async (submissionId, action) => {
+    setError("");
+    setMessage("");
+    try {
+      const res = await authFetch(`${API_URL}/admin/challenges/${submissionId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, feedback: feedbacks[submissionId] || "" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Unable to review challenge.");
+      setMessage(`Challenge ${data.status}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const exportReport = async (format) => {
+    try {
+      const res = await authFetch(`${API_URL}/analytics/export?format=${format}`);
+      const text = await res.text();
+      if (!res.ok) throw new Error("Unable to export report.");
+      const blob = new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ecoquest_admin_report.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message);
     }
   };
 
@@ -63,31 +110,51 @@ export default function AdminPanel() {
     <div className="min-h-screen p-6" style={{ background: "#0f172a", color: "#e2e8f0" }}>
       <AnimatedBackground />
       <div className="relative z-10 mx-auto max-w-6xl">
-        <div className="mb-6 flex items-center justify-between gap-4">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-sm uppercase tracking-[0.2em] text-green-300">Admin panel</p>
-            <h1 className="mt-2 text-3xl font-bold">User management</h1>
+            <h1 className="mt-1 text-3xl font-bold">Platform Management & Analytics</h1>
             {currentUser?.is_super_admin && (
               <p className="mt-1 text-sm text-amber-300">Top-level administrator</p>
             )}
           </div>
-          <button onClick={signOut} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white">
-            Sign out
-          </button>
+          <div className="flex gap-2">
+            <button onClick={() => exportReport("csv")} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white">Export CSV</button>
+            <button onClick={() => exportReport("json")} className="rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold text-white">Export JSON</button>
+            <button onClick={signOut} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white">Sign out</button>
+          </div>
+        </div>
+
+        <div className="mb-5 flex gap-2">
+          {[
+            ["users", `Users (${users.length})`],
+            ["challenges", `Challenges (${submissions.length})`],
+            ["analytics", "Topic Analytics"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === key ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-300"}`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {error && <p className="mb-4 rounded bg-red-900/70 p-3 text-red-100">{error}</p>}
         {message && <p className="mb-4 rounded bg-emerald-900/70 p-3 text-emerald-100">{message}</p>}
 
         {loading ? (
-          <p className="rounded bg-slate-800 p-4">Loading users…</p>
-        ) : (
+          <p className="rounded bg-slate-800 p-4">Loading admin workspace…</p>
+        ) : tab === "users" ? (
           <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
             <table className="min-w-full text-left text-sm">
               <thead className="bg-slate-800 text-slate-200">
                 <tr>
                   <th className="p-3">Name</th>
                   <th className="p-3">Email</th>
+                  <th className="p-3">XP / Coins</th>
                   <th className="p-3">Role</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Actions</th>
@@ -98,12 +165,13 @@ export default function AdminPanel() {
                   <tr key={user.id} className="border-t border-slate-700">
                     <td className="p-3">{user.name}</td>
                     <td className="p-3">{user.email}</td>
+                    <td className="p-3">{user.xp || 0} XP · {user.eco_coins || 0} 🪙</td>
                     <td className="p-3 capitalize">{user.role}</td>
                     <td className="p-3">{user.is_active ? "Active" : "Inactive"}</td>
                     <td className="p-3">
                       <div className="flex gap-2">
                         <button
-                          className="rounded bg-emerald-600 px-3 py-1 text-white"
+                          className="rounded bg-emerald-600 px-3 py-1 text-white disabled:opacity-40"
                           onClick={() => updateUser(user.id, { is_active: !user.is_active })}
                           disabled={user.is_super_admin || (user.role === "admin" && !currentUser?.is_super_admin)}
                         >
@@ -123,6 +191,85 @@ export default function AdminPanel() {
                 ))}
               </tbody>
             </table>
+          </div>
+        ) : tab === "challenges" ? (
+          <div className="space-y-3">
+            {submissions.length === 0 ? (
+              <p className="rounded-xl bg-slate-900 p-4 text-slate-400">No challenge submissions yet.</p>
+            ) : (
+              submissions.map((sub) => (
+                <div key={sub.id} className="rounded-xl border border-slate-700 bg-slate-900/80 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <strong className="text-base">{sub.challengeTitle}</strong>
+                      <p className="text-xs text-slate-400">{sub.userName} ({sub.userEmail}) · +{sub.xpReward} XP / +{sub.coinReward} Coins</p>
+                    </div>
+                    <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold uppercase">{sub.status}</span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-200">{sub.reflection}</p>
+                  {sub.evidenceName && <p className="mt-1 text-xs text-emerald-300">Evidence file: {sub.evidenceName}</p>}
+                  {sub.status !== "approved" && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        placeholder="Optional review feedback…"
+                        value={feedbacks[sub.id] || ""}
+                        onChange={(e) => setFeedbacks((prev) => ({ ...prev, [sub.id]: e.target.value }))}
+                        className="flex-1 rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
+                      />
+                      <button onClick={() => reviewSubmission(sub.id, "approve")} className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white">Approve</button>
+                      <button onClick={() => reviewSubmission(sub.id, "reject")} className="rounded bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white">Reject</button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {analytics?.overview && (
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {[
+                  ["Active Users", analytics.overview.activeUsers],
+                  ["Quiz Attempts", analytics.overview.quizAttempts],
+                  ["Pass Rate", `${analytics.overview.quizPassRate}%`],
+                  ["Pending Challenges", analytics.overview.pendingChallenges],
+                ].map(([label, val]) => (
+                  <div key={label} className="rounded-xl border border-slate-700 bg-slate-900/80 p-4 text-center">
+                    <div className="text-2xl font-bold text-emerald-400">{val}</div>
+                    <div className="text-xs text-slate-400">{label}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-800 text-slate-200">
+                  <tr>
+                    <th className="p-3">Topic</th>
+                    <th className="p-3">Attempts</th>
+                    <th className="p-3">Accuracy</th>
+                    <th className="p-3">Avg Score</th>
+                    <th className="p-3">Passed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(analytics?.topics || []).map((t) => (
+                    <tr key={t.category} className="border-t border-slate-700">
+                      <td className="p-3">{t.categoryName}</td>
+                      <td className="p-3">{t.attempts}</td>
+                      <td className="p-3">{t.accuracy}%</td>
+                      <td className="p-3">{t.avgScore}%</td>
+                      <td className="p-3">{t.passedCount}</td>
+                    </tr>
+                  ))}
+                  {(!analytics?.topics || analytics.topics.length === 0) && (
+                    <tr><td colSpan={5} className="p-4 text-center text-slate-400">No quiz attempts recorded yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

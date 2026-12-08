@@ -70,16 +70,19 @@ function NavigationSection() {
   return (
     <nav className="px-4 py-4 rounded-t-3xl mt-4 shadow-lg" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)' }}>
       <div className="max-w-6xl mx-auto">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-8">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-6">
             <Link to="/dashboard" className="nav-link active">Dashboard</Link>
+            <Link to="/quiz" className="nav-link">Quiz & Levels</Link>
+            <Link to="/challenges" className="nav-link">Challenges</Link>
+            <Link to="/leaderboard" className="nav-link">Leaderboard</Link>
             <Link to="/games" className="nav-link">Games</Link>
             <Link to="/learntopics" className="nav-link">Learn</Link>
             <Link to="/profile" className="nav-link">Profile</Link>
           </div>
           <div className="flex items-center space-x-4">
             <div className="text-sm" style={{ color: 'var(--muted)' }}>Quick Actions</div>
-            <Link to="/quiz" className="nav-btn">Quiz</Link>
+            <Link to="/quiz" className="nav-btn">Play Quiz</Link>
           </div>
         </div>
       </div>
@@ -198,9 +201,22 @@ export default function UserDashboard() {
           ...current,
           name: account.name,
           email: account.email,
+          ecoPoints: account.xp ?? current.ecoPoints,
         }));
         localStorage.setItem("currentUser", JSON.stringify(account));
         localStorage.setItem("userName", account.name);
+        return authFetch(`${API_URL}/gamification/summary`);
+      })
+      .then(async (sumRes) => {
+        if (!sumRes || !sumRes.ok || cancelled) return;
+        const summary = await sumRes.json();
+        if (cancelled) return;
+        setUser((current) => ({
+          ...current,
+          ecoPoints: summary.xp ?? current.ecoPoints,
+          badges: summary.unlockedBadgesCount ?? current.badges,
+          streak: summary.streak ?? current.streak,
+        }));
       })
       .catch((error) => {
         console.error("Could not verify the signed-in dashboard user.", error);
