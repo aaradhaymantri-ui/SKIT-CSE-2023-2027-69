@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import AdminBackupImport from "../components/AdminBackupImport";
+import AdminContentManager from "../components/AdminContentManager";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import CanvasAnalyticsCharts from "../components/CanvasAnalyticsCharts";
 import { API_URL, authFetch } from "../auth/api";
@@ -8,8 +10,13 @@ import { useAuth } from "../auth/AuthContext";
 export default function AdminPanel() {
   const navigate = useNavigate();
   const { user: currentUser, signOut: endSession } = useAuth();
-  const [tab, setTab] = useState("users"); // 'users' | 'challenges' | 'analytics'
+  const [tab, setTab] = useState("users"); // 'users' | 'challenges' | 'analytics' | 'content' | 'backup'
   const [users, setUsers] = useState([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("name");
+  const [sortOrder, setSortOrder] = useState("asc");
   const [submissions, setSubmissions] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [feedbacks, setFeedbacks] = useState({});
@@ -17,11 +24,16 @@ export default function AdminPanel() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const loadAll = async () => {
+  const loadAll = useCallback(async () => {
     setError("");
     try {
+      const userParams = new URLSearchParams({ sort: sortBy, order: sortOrder });
+      if (userSearch.trim()) userParams.set("search", userSearch.trim());
+      if (roleFilter !== "all") userParams.set("role", roleFilter);
+      if (statusFilter !== "all") userParams.set("status", statusFilter);
+
       const [usersRes, chRes, anaRes] = await Promise.all([
-        authFetch(`${API_URL}/admin/users`),
+        authFetch(`${API_URL}/admin/users?${userParams}`),
         authFetch(`${API_URL}/admin/challenges`),
         authFetch(`${API_URL}/analytics/admin`),
       ]);
@@ -39,10 +51,15 @@ export default function AdminPanel() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [userSearch, roleFilter, statusFilter, sortBy, sortOrder]);
 
   useEffect(() => {
     loadAll();
+  }, [loadAll]);
+
+  const handleChildStatus = useCallback(({ error: nextErr = "", message: nextMsg = "" }) => {
+    if (nextErr !== undefined) setError(nextErr);
+    if (nextMsg !== undefined) setMessage(nextMsg);
   }, []);
 
   const updateUser = async (userId, updates) => {
@@ -127,11 +144,13 @@ export default function AdminPanel() {
           </div>
         </div>
 
-        <div className="mb-5 flex gap-2">
+        <div className="mb-5 flex flex-wrap gap-2">
           {[
             ["users", `Users (${users.length})`],
             ["challenges", `Challenges (${submissions.length})`],
             ["analytics", "Topic Analytics"],
+            ["content", "Content Management"],
+            ["backup", "Import & Backup"],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -150,8 +169,56 @@ export default function AdminPanel() {
         {loading ? (
           <p className="rounded bg-slate-800 p-4">Loading admin workspace…</p>
         ) : tab === "users" ? (
-          <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
-            <table className="min-w-full text-left text-sm">
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2 rounded-xl border border-slate-700 bg-slate-900/80 p-3">
+              <input
+                type="search"
+                placeholder="Search name, email, or username…"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                className="min-w-[200px] flex-1 rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
+              />
+              <select
+                aria-label="Filter by role"
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
+              >
+                <option value="all">All Roles</option>
+                <option value="user">Users</option>
+                <option value="admin">Admins</option>
+              </select>
+              <select
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+              <select
+                aria-label="Sort users by"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
+              >
+                <option value="name">Sort: Name</option>
+                <option value="xp">Sort: XP</option>
+                <option value="eco_coins">Sort: Eco Coins</option>
+                <option value="id">Sort: ID</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm font-semibold text-slate-200"
+              >
+                {sortOrder === "asc" ? "↑ Asc" : "↓ Desc"}
+              </button>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
+              <table className="min-w-full text-left text-sm">
               <thead className="bg-slate-800 text-slate-200">
                 <tr>
                   <th className="p-3">Name</th>
@@ -191,8 +258,9 @@ export default function AdminPanel() {
                     </td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : tab === "challenges" ? (
           <div className="space-y-3">
@@ -227,7 +295,7 @@ export default function AdminPanel() {
               ))
             )}
           </div>
-        ) : (
+        ) : tab === "analytics" ? (
           <div className="space-y-6">
             {analytics?.overview && (
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -274,7 +342,42 @@ export default function AdminPanel() {
                 </tbody>
               </table>
             </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
+              <div className="border-b border-slate-700 px-4 py-3">
+                <h2 className="text-base font-bold text-amber-300">Frequently-Incorrect Questions</h2>
+              </div>
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-800 text-slate-200">
+                  <tr>
+                    <th className="p-3">Question</th>
+                    <th className="p-3">Category</th>
+                    <th className="p-3">Attempts</th>
+                    <th className="p-3">Incorrect</th>
+                    <th className="p-3">Error Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(analytics?.frequentlyIncorrectQuestions || []).map((q) => (
+                    <tr key={q.questionId} className="border-t border-slate-700">
+                      <td className="p-3">{q.question}</td>
+                      <td className="p-3">{q.category}</td>
+                      <td className="p-3">{q.attempts}</td>
+                      <td className="p-3">{q.incorrectCount}</td>
+                      <td className="p-3 text-rose-300">{q.errorRate}%</td>
+                    </tr>
+                  ))}
+                  {(!analytics?.frequentlyIncorrectQuestions || analytics.frequentlyIncorrectQuestions.length === 0) && (
+                    <tr><td colSpan={5} className="p-4 text-center text-slate-400">No incorrect answers recorded yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
+        ) : tab === "content" ? (
+          <AdminContentManager onStatus={handleChildStatus} />
+        ) : (
+          <AdminBackupImport onStatus={handleChildStatus} onDataChanged={loadAll} />
         )}
       </div>
     </div>

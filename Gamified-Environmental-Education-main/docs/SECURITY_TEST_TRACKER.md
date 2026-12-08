@@ -4,10 +4,10 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 
 ## Automated test run
 
-**Latest recorded run:** 2026-10-22
+**Latest recorded run:** 2026-12-08
 **Command (run from `backend`):** `python -m unittest discover -s tests -v`  
-**Result:** 32 passed, 0 failed
-**Evidence:** `backend/tests/test_security.py`
+**Result:** 49 passed, 0 failed
+**Evidence:** `backend/tests/test_security.py`, `backend/tests/test_quiz.py`, `backend/tests/test_quiz_history.py`, `backend/tests/test_form3a_features.py`, `backend/tests/test_admin_and_security_features.py`
 
 | Automated coverage | Result |
 |---|---|
@@ -34,6 +34,10 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 | Signup rejects non-object JSON | Pass |
 | Dashboard upstream errors do not leak details | Pass |
 | Chat upstream errors do not leak details | Pass |
+| Pillow validation rejects spoofed/mismatched challenge evidence images | Pass |
+| Admin CRUD (categories, levels, questions, badges, challenges, facts/tips) requires admin role | Pass |
+| Admin user search, filter, sort, and frequently-incorrect question analytics | Pass |
+| Progress import (CSV/JSON) and AES-256-GCM encrypted backup export/restore | Pass |
 
 ## Manual/browser checks
 
@@ -57,6 +61,7 @@ M1–M7 below are historical observations from 2026-10-09, before the role and r
 | 2026-10-07 | Development run | Working tree | 18 passed, 0 failed | None recorded | Automated run only; manual/browser checks remain. |
 | 2026-10-09 | Development run | Working tree | 20 passed, 0 failed | M1–M7 passed | UI login/restore/refresh retry/role redirects/logout and cookie/CORS checks verified; browser retry was verified by intercepting a 401; expired JWT rejection is covered by an automated test. |
 | 2026-10-22 | Development run | Working tree | 32 passed, 0 failed | None recorded | Account-role migration, OTP-gated registration, generic missions, separate admin login, and admin user-management permissions verified by automated tests. |
+| 2026-12-08 | Development run | `yash` | 49 passed, 0 failed | None recorded | Added and verified Pillow image validation, admin content CRUD, user search/filter/sort, frequently-incorrect question analytics, progress import, and AES-256-GCM encrypted backup export/restore. |
 
 ## Updating this tracker
 
