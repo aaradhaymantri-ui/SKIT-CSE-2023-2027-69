@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import AccountHeader from "../components/AccountHeader";
+import CanvasAnalyticsCharts from "../components/CanvasAnalyticsCharts";
 import { API_URL, authFetch } from "../auth/api";
+import { fetchQuizHistory } from "../quizApi";
 
 const emptySummary = { xp: 0, ecoCoins: 0, streak: 0, levelsPassed: 0, unlockedBadgesCount: 0, badges: [] };
 
@@ -11,6 +13,7 @@ export default function Profile() {
   const [profile, setProfile] = useState(null);
   const [summary, setSummary] = useState(emptySummary);
   const [analytics, setAnalytics] = useState({ topics: [], weakTopics: [] });
+  const [attempts, setAttempts] = useState([]);
   const [recoveryQuestion, setRecoveryQuestion] = useState("");
   const [recoveryAnswer, setRecoveryAnswer] = useState("");
   const [backupCode, setBackupCode] = useState("");
@@ -35,13 +38,15 @@ export default function Profile() {
         if (cancelled) return;
         setProfile(data.user);
 
-        const [sumRes, anaRes] = await Promise.all([
+        const [sumRes, anaRes, histRows] = await Promise.all([
           authFetch(`${API_URL}/gamification/summary`),
           authFetch(`${API_URL}/analytics/me`),
+          fetchQuizHistory().catch(() => []),
         ]);
         const [sumData, anaData] = await Promise.all([sumRes.json(), anaRes.json()]);
         if (!cancelled && sumRes.ok) setSummary(sumData);
         if (!cancelled && anaRes.ok) setAnalytics(anaData);
+        if (!cancelled) setAttempts(histRows || []);
       } catch (loadError) {
         console.error("Could not load signed-in profile.", loadError);
         if (!cancelled) setError(loadError.message);
@@ -100,13 +105,14 @@ export default function Profile() {
       <AnimatedBackground />
       <div className="relative z-10 mx-auto max-w-6xl px-4 pb-10">
         <AccountHeader user={headerUser} activeTab="profile" />
-        <nav className="mt-4 flex flex-wrap gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+        <nav className="mt-4 flex flex-wrap gap-4 sm:gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}>
           <Link to="/dashboard" className="nav-link">Dashboard</Link>
-          <Link to="/quiz" className="nav-link">Quiz & Levels</Link>
+          <Link to="/quiz" className="nav-link">Quiz &amp; Levels</Link>
+          <Link to="/quiz/history" className="nav-link">Quiz History</Link>
+          <Link to="/badges" className="nav-link">Badges</Link>
           <Link to="/challenges" className="nav-link">Challenges</Link>
           <Link to="/leaderboard" className="nav-link">Leaderboard</Link>
-          <Link to="/games" className="nav-link">Games</Link>
-          <Link to="/learntopics" className="nav-link">Learn</Link>
+          <Link to="/reports" className="nav-link">Reports</Link>
           <span className="nav-link active" aria-current="page">Profile</span>
         </nav>
 
@@ -155,8 +161,14 @@ export default function Profile() {
                 </div>
               </section>
 
-              <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
-                <h2 className="text-xl font-bold">Topic-Wise Quiz Analytics</h2>
+              <section className="rounded-3xl p-6 sm:p-8 space-y-5" style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl font-bold">Topic-Wise Quiz Analytics</h2>
+                  <Link to="/reports" className="text-xs font-semibold" style={{ color: "var(--primary)" }}>
+                    Open Full Reports Page →
+                  </Link>
+                </div>
+                <CanvasAnalyticsCharts topics={analytics.topics || []} attempts={attempts} />
                 {analytics.topics?.length === 0 ? (
                   <p className="mt-2 text-sm text-stone-600">Complete a quiz level to see topic-wise progress and weak-topic highlights.</p>
                 ) : (
