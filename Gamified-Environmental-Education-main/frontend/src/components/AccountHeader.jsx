@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 
 const AccountHeader = ({ user = { name: "", ecoPoints: 0 } }) => {
   const [showProfileDropdown, setShowProfileDropdown] = useState(false);
@@ -14,6 +15,7 @@ const AccountHeader = ({ user = { name: "", ecoPoints: 0 } }) => {
   });
   const navigate = useNavigate();
   const { user: authenticatedUser, signOut } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const role = authenticatedUser?.role || signedInUser?.role;
   const displayUser = {
     ...user,
@@ -33,19 +35,28 @@ const AccountHeader = ({ user = { name: "", ecoPoints: 0 } }) => {
   };
 
   return (
-    <header className="rounded-3xl shadow-sm mt-4" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)' }}>
-      <div className="max-w-6xl mx-auto px-10 py-4 flex justify-between items-center">
+    <header className="no-print rounded-3xl shadow-sm mt-4" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)' }}>
+      <div className="max-w-6xl mx-auto px-4 sm:px-10 py-4 flex justify-between items-center gap-3">
         <Link to="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity duration-200 cursor-pointer">
           <div className="text-3xl animate-pulse">🌍</div>
-          <h1 className="text-2xl font-bold bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 bg-clip-text text-transparent">
+          <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 bg-clip-text text-transparent">
             Eco Quest
           </h1>
-          <div className="text-2xl">🏆</div>
+          <div className="text-2xl hidden sm:block">🏆</div>
         </Link>
 
-        <div className="flex items-center gap-4">
-          <div className="text-sm font-semibold px-4 py-2 rounded-xl flex items-center gap-2" style={{ background: 'rgba(245,158,11,0.15)', color: '#92400e' }}>
-            <span>{displayUser.ecoPoints} Eco-Points</span>
+        <div className="flex items-center gap-2 sm:gap-4">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle dark mode"
+            className="text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl transition hover:scale-105"
+            style={{ background: 'var(--surface-subtle)', color: 'var(--text)', border: '1px solid var(--border-subtle)' }}
+          >
+            {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
+          </button>
+          <div className="text-xs sm:text-sm font-semibold px-3 sm:px-4 py-2 rounded-xl flex items-center gap-2" style={{ background: 'rgba(245,158,11,0.15)', color: '#d97706' }}>
+            <span>{displayUser.ecoPoints} XP</span>
           </div>
           
           {/* Profile Dropdown */}

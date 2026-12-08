@@ -82,3 +82,17 @@ export async function submitQuizSession(sessionId, answers) {
   if (!res.ok) throw new Error(data.error || "Could not submit quiz.");
   return data;
 }
+
+export async function fetchQuizHistory() {
+  const res = await authFetch(`${API_URL}/quiz/history`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not load quiz history.");
+  return data.attempts || [];
+}
+
+export async function fetchQuizAttemptDetail(attemptId) {
+  const res = await authFetch(`${API_URL}/quiz/attempts/${attemptId}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Could not load attempt details.");
+  return data;
+}

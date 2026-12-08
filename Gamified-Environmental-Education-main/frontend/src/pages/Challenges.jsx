@@ -61,11 +61,14 @@ export default function Challenges() {
       <AnimatedBackground />
       <div className="relative z-10 mx-auto max-w-6xl px-4 pb-12">
         <AccountHeader user={{ name: "Eco Challenges", ecoPoints: 0 }} />
-        <nav className="mt-4 flex flex-wrap gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+        <nav className="mt-4 flex flex-wrap gap-4 sm:gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}>
           <Link to="/dashboard" className="nav-link">Dashboard</Link>
-          <Link to="/quiz" className="nav-link">Quiz & Levels</Link>
+          <Link to="/quiz" className="nav-link">Quiz &amp; Levels</Link>
+          <Link to="/quiz/history" className="nav-link">Quiz History</Link>
+          <Link to="/badges" className="nav-link">Badges</Link>
           <span className="nav-link active" aria-current="page">Challenges</span>
           <Link to="/leaderboard" className="nav-link">Leaderboard</Link>
+          <Link to="/reports" className="nav-link">Reports</Link>
           <Link to="/profile" className="nav-link">Profile</Link>
         </nav>
 

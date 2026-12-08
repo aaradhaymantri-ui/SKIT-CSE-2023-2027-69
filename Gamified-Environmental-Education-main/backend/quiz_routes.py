@@ -71,6 +71,43 @@ CATEGORY_ECO_FACTS = {
 }
 
 
+ECO_FACTS = {
+    "waste-management": "Composting organic kitchen scraps can divert up to 30% of household waste away from methane-emitting landfills.",
+    "climate-change": "Replacing a single 5 km car commute with cycling saves roughly 1 kg of CO2 emissions per trip.",
+    "water-conservation": "Fixing a dripping tap that leaks once per second can save over 10,000 liters of freshwater a year.",
+    "energy-saving": "LED bulbs use up to 80% less electricity and last up to 25 times longer than traditional incandescent bulbs.",
+    "air-quality": "Indoor plants and proper cross-ventilation paired with clean cooking fuels significantly lower fine particulate exposure.",
+    "biodiversity": "Native trees and wildflowers support up to 10x more local pollinators than non-native ornamental lawns.",
+    "sustainable-lifestyle": "Carrying a reusable bottle and cloth bag avoids hundreds of single-use plastics per person every year.",
+    "pollution-control": "Microplastics from degraded packaging can persist in rivers and soil ecosystems for centuries.",
+    "green-mobility": "A full city bus can take 40 or more single-occupancy cars off urban roads during peak hours.",
+    "circular-economy": "Extending a smartphone's lifespan by just one extra year cuts its lifetime carbon footprint by nearly a third.",
+    "daily-quiz": "Small daily sustainability actions compound: saving 5 liters of water daily saves nearly 2,000 liters in a year!",
+}
+
+
+def _get_eco_fact(category):
+    return ECO_FACTS.get(
+        category,
+        "Every eco-friendly habit — from sorting waste to saving power — helps protect ecosystems and lower emissions.",
+    )
+
+
+def _build_breakdown(questions, answers):
+    return [
+        {
+            "questionId": q.id,
+            "question": q.question,
+            "selected": answers.get(str(q.id)),
+            "correctOption": q.correct_option,
+            "isCorrect": isinstance(answers.get(str(q.id)), str)
+            and answers.get(str(q.id)).strip().lower() == q.correct_option,
+            "explanation": q.explanation or "",
+        }
+        for q in questions
+    ]
+
+
 def _ensure_level_one_unlocked(user_id):
     """Ensure Level 1 is unlocked by default for a user if levels are seeded."""
     level_one = Level.query.filter_by(level_number=1).first()
@@ -208,6 +245,7 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
     new_badges = evaluate_and_award_badges(user, attempt=attempt)
     db.session.commit()
 
+    breakdown = _build_breakdown(questions, answers)
     facts = CATEGORY_ECO_FACTS.get(category) or CATEGORY_ECO_FACTS["general"]
     eco_fact = facts[attempt.id % len(facts)]
 
@@ -226,6 +264,8 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
 
     return {
         "attemptId": attempt.id,
+        "category": category,
+        "ecoFact": _get_eco_fact(category),
         "correct": correct,
         "total": total,
         "points": attempt.points_earned,
@@ -553,3 +593,85 @@ def submit_quiz_session(session_id):
         session=session,
     )
     return jsonify(result)
+
+
+@quiz_bp.get("/quiz/history")
+@require_authenticated_user
+def get_quiz_history():
+    attempts = (
+        QuizAttempt.query.filter_by(user_id=g.current_user.id)
+        .order_by(QuizAttempt.created_at.desc(), QuizAttempt.id.desc())
+        .limit(50)
+        .all()
+    )
+    category_names = {c.slug: c.name for c in Category.query.all()}
+    level_ids = {a.level_id for a in attempts if a.level_id}
+    levels_by_id = (
+        {lv.id: lv for lv in Level.query.filter(Level.id.in_(level_ids)).all()}
+        if level_ids
+        else {}
+    )
+
+    items = []
+    for a in attempts:
+        lv = levels_by_id.get(a.level_id)
+        items.append({
+            "attemptId": a.id,
+            "levelId": a.level_id,
+            "levelNumber": lv.level_number if lv else None,
+            "levelTitle": lv.title if lv else ("Daily Eco Quiz" if a.is_daily else "Quick Quiz"),
+            "category": a.category,
+            "categoryName": category_names.get(a.category, a.category.replace("-", " ").title()),
+            "total": a.total,
+            "correct": a.correct,
+            "scorePercentage": a.score_percentage,
+            "passed": bool(a.passed),
+            "isDaily": bool(a.is_daily),
+            "xpEarned": a.xp_earned,
+            "coinsEarned": a.coins_earned,
+            "createdAt": a.created_at.isoformat() if a.created_at else None,
+        })
+    return jsonify({"attempts": items})
+
+
+@quiz_bp.get("/quiz/attempts/<int:attempt_id>")
+@require_authenticated_user
+def get_quiz_attempt_detail(attempt_id):
+    attempt = QuizAttempt.query.filter_by(
+        id=attempt_id, user_id=g.current_user.id
+    ).first()
+    if not attempt:
+        return jsonify({"error": "Quiz attempt not found"}), 404
+
+    level = db.session.get(Level, attempt.level_id) if attempt.level_id else None
+    category_obj = Category.query.filter_by(slug=attempt.category).first()
+
+    breakdown = []
+    if attempt.session_id:
+        session = db.session.get(QuizSession, attempt.session_id)
+        if session:
+            q_ids = json.loads(session.question_ids_json or "[]")
+            answers = json.loads(session.answers_json or "{}")
+            rows = QuizQuestion.query.filter(QuizQuestion.id.in_(q_ids)).all() if q_ids else []
+            by_id = {q.id: q for q in rows}
+            ordered = [by_id[qid] for qid in q_ids if qid in by_id]
+            breakdown = _build_breakdown(ordered, answers)
+
+    return jsonify({
+        "attemptId": attempt.id,
+        "levelId": attempt.level_id,
+        "levelNumber": level.level_number if level else None,
+        "levelTitle": level.title if level else ("Daily Eco Quiz" if attempt.is_daily else "Quick Quiz"),
+        "category": attempt.category,
+        "categoryName": category_obj.name if category_obj else attempt.category.replace("-", " ").title(),
+        "total": attempt.total,
+        "correct": attempt.correct,
+        "scorePercentage": attempt.score_percentage,
+        "passed": bool(attempt.passed),
+        "isDaily": bool(attempt.is_daily),
+        "xpEarned": attempt.xp_earned,
+        "coinsEarned": attempt.coins_earned,
+        "ecoFact": _get_eco_fact(attempt.category),
+        "createdAt": attempt.created_at.isoformat() if attempt.created_at else None,
+        "breakdown": breakdown,
+    })

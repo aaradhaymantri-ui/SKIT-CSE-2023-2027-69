@@ -16,6 +16,7 @@ export default function QuizPage() {
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("");
   const [levels, setLevels] = useState([]);
+  const [selectedLevel, setSelectedLevel] = useState(null);
   const [activeSession, setActiveSession] = useState(null);
   const [resumeCandidate, setResumeCandidate] = useState(null);
   const [answers, setAnswers] = useState({});
@@ -63,6 +64,7 @@ export default function QuizPage() {
     setError("");
     try {
       const data = await startLevelQuiz(levelId);
+      setSelectedLevel(null);
       enterSession(data);
     } catch (err) {
       setError(err.message);
@@ -175,6 +177,12 @@ export default function QuizPage() {
               </p>
             )}
 
+            {result.ecoFact && (
+              <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-sm text-teal-950">
+                <strong>🌿 Eco-Fact:</strong> {result.ecoFact}
+              </div>
+            )}
+
             {result.newBadges?.length > 0 && (
               <div className="mt-4 rounded-xl bg-indigo-50 p-4">
                 <p className="text-sm font-bold text-indigo-900">New Badges Unlocked</p>
@@ -208,13 +216,29 @@ export default function QuizPage() {
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setResult(null)}
-              className="mt-6 rounded-xl bg-emerald-700 px-6 py-2.5 font-semibold text-white hover:bg-emerald-800"
-            >
-              Back to Levels
-            </button>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => setResult(null)}
+                className="rounded-xl bg-emerald-700 px-6 py-2.5 font-semibold text-white hover:bg-emerald-800"
+              >
+                Back to Levels
+              </button>
+              {result.attemptId && (
+                <Link
+                  to={`/quiz/attempts/${result.attemptId}`}
+                  className="rounded-xl border border-emerald-700 px-6 py-2.5 font-semibold text-emerald-700 hover:bg-emerald-50"
+                >
+                  Open Attempt Detail
+                </Link>
+              )}
+              <Link
+                to="/quiz/history"
+                className="rounded-xl border border-stone-300 px-6 py-2.5 font-semibold hover:bg-stone-100"
+              >
+                View Quiz History
+              </Link>
+            </div>
           </main>
         </div>
       </div>
@@ -316,13 +340,14 @@ export default function QuizPage() {
       <AnimatedBackground />
       <div className="relative z-10 mx-auto max-w-6xl px-4 pb-12">
         <AccountHeader user={currentUser} />
-        <nav className="mt-4 flex flex-wrap gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+        <nav className="mt-4 flex flex-wrap gap-4 sm:gap-6 rounded-2xl p-4 shadow-lg" style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}>
           <Link to="/dashboard" className="nav-link">Dashboard</Link>
-          <span className="nav-link active" aria-current="page">Quiz & Levels</span>
+          <span className="nav-link active" aria-current="page">Quiz &amp; Levels</span>
+          <Link to="/quiz/history" className="nav-link">Quiz History</Link>
+          <Link to="/badges" className="nav-link">Badges</Link>
           <Link to="/challenges" className="nav-link">Challenges</Link>
           <Link to="/leaderboard" className="nav-link">Leaderboard</Link>
-          <Link to="/games" className="nav-link">Games</Link>
-          <Link to="/learntopics" className="nav-link">Learn</Link>
+          <Link to="/reports" className="nav-link">Reports</Link>
           <Link to="/profile" className="nav-link">Profile</Link>
         </nav>
 
@@ -405,16 +430,101 @@ export default function QuizPage() {
                   <p className="mt-1 text-xs text-stone-500">
                     +{lv.xpReward} XP · +{lv.coinReward} Coins · Best: {lv.bestScore}%
                   </p>
-                  <button
-                    type="button"
-                    disabled={!lv.unlocked || busy}
-                    onClick={() => handleStartLevel(lv.id)}
-                    className="mt-3 w-full rounded-xl bg-emerald-700 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-stone-300"
-                  >
-                    {lv.passed ? "Replay Level" : lv.unlocked ? "Start Level" : "Locked"}
-                  </button>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLevel(lv)}
+                      className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold hover:bg-stone-100"
+                    >
+                      Details
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!lv.unlocked || busy}
+                      onClick={() => handleStartLevel(lv.id)}
+                      className="flex-1 rounded-xl bg-emerald-700 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-stone-300"
+                    >
+                      {lv.passed ? "Replay Level" : lv.unlocked ? "Start Level" : "Locked"}
+                    </button>
+                  </div>
                 </article>
               ))}
+            </div>
+          )}
+
+          {selectedLevel && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="level-detail-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            >
+              <div
+                className="w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4"
+                style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">
+                      Level {selectedLevel.levelNumber} · {selectedLevel.categoryName || selectedLevel.categorySlug}
+                    </span>
+                    <h2 id="level-detail-title" className="mt-1 text-2xl font-extrabold">
+                      {selectedLevel.title}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLevel(null)}
+                    aria-label="Close level details"
+                    className="rounded-lg px-2.5 py-1 text-sm font-bold hover:bg-stone-100"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  <div className="rounded-xl p-3" style={{ background: "rgba(16,185,129,0.08)" }}>
+                    <div className="text-xs" style={{ color: "var(--muted)" }}>Pass Threshold</div>
+                    <div className="font-bold">{selectedLevel.passPercentage}%</div>
+                  </div>
+                  <div className="rounded-xl p-3" style={{ background: "rgba(245,158,11,0.1)" }}>
+                    <div className="text-xs" style={{ color: "var(--muted)" }}>Completion Bonus</div>
+                    <div className="font-bold">+{selectedLevel.xpReward} XP · +{selectedLevel.coinReward} 🪙</div>
+                  </div>
+                  <div className="rounded-xl p-3" style={{ background: "rgba(6,182,212,0.08)" }}>
+                    <div className="text-xs" style={{ color: "var(--muted)" }}>Best Score</div>
+                    <div className="font-bold">{selectedLevel.bestScore}%</div>
+                  </div>
+                  <div className="rounded-xl p-3" style={{ background: "rgba(99,102,241,0.08)" }}>
+                    <div className="text-xs" style={{ color: "var(--muted)" }}>Attempts</div>
+                    <div className="font-bold">{selectedLevel.attemptsCount || 0}</div>
+                  </div>
+                </div>
+
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
+                  {selectedLevel.unlocked
+                    ? "Answer 10 questions and score at least the pass threshold to unlock the next level."
+                    : "Locked — pass the preceding level with at least 60% to unlock this stage."}
+                </p>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLevel(null)}
+                    className="rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selectedLevel.unlocked || busy}
+                    onClick={() => handleStartLevel(selectedLevel.id)}
+                    className="rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-40"
+                  >
+                    {selectedLevel.passed ? "Replay Level" : selectedLevel.unlocked ? "Start Quiz" : "Locked"}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </main>

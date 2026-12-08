@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
+import CanvasAnalyticsCharts from "../components/CanvasAnalyticsCharts";
 import { API_URL, authFetch } from "../auth/api";
 import { useAuth } from "../auth/AuthContext";
 
@@ -243,6 +244,8 @@ export default function AdminPanel() {
                 ))}
               </div>
             )}
+
+            <CanvasAnalyticsCharts topics={analytics?.topics || []} forceDark />
 
             <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/80">
               <table className="min-w-full text-left text-sm">
