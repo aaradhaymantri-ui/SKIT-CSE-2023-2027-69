@@ -1,12 +1,12 @@
 from datetime import datetime
 
 from flask import Blueprint, Response, g, jsonify, request
-from sqlalchemy import case, func
+from sqlalchemy import case, desc, func
 
 from auth_helpers import require_authenticated_user
 from gamification_models import Challenge, ChallengeSubmission
 from models import MissionCompletion, User, db
-from quiz_models import Category, Level, QuizAttempt, UserLevelProgress
+from quiz_models import Category, Level, QuizAttempt, QuizQuestion, QuizQuestionResult, UserLevelProgress
 from report_exporter import build_csv_bytes, build_excel_bytes, build_pdf_bytes
 
 analytics_bp = Blueprint("analytics", __name__)
@@ -175,6 +175,38 @@ def admin_analytics():
     attempts_total = int(quiz_agg.attempts or 0)
     passed_total = int(quiz_agg.passed or 0)
 
+    incorrect_expr = func.coalesce(
+        func.sum(case((QuizQuestionResult.is_correct.is_(False), 1), else_=0)), 0
+    ).label("incorrect_count")
+    attempts_expr = func.count(QuizQuestionResult.id).label("attempts")
+    freq_rows = (
+        db.session.query(
+            QuizQuestion.id,
+            QuizQuestion.question,
+            QuizQuestion.category,
+            attempts_expr,
+            incorrect_expr,
+        )
+        .join(QuizQuestionResult, QuizQuestionResult.question_id == QuizQuestion.id)
+        .group_by(QuizQuestion.id, QuizQuestion.question, QuizQuestion.category)
+        .having(incorrect_expr > 0)
+        .order_by(desc("incorrect_count"), desc("attempts"))
+        .limit(15)
+        .all()
+    )
+    frequently_incorrect = []
+    for row in freq_rows:
+        q_att = int(row.attempts or 0)
+        q_inc = int(row.incorrect_count or 0)
+        frequently_incorrect.append({
+            "questionId": row.id,
+            "question": row.question,
+            "category": row.category,
+            "attempts": q_att,
+            "incorrectCount": q_inc,
+            "errorRate": round((q_inc / q_att) * 100, 1) if q_att else 0.0,
+        })
+
     return jsonify({
         "overview": {
             "totalUsers": total_users,
@@ -187,6 +219,7 @@ def admin_analytics():
             "rejectedChallenges": int(challenge_agg.get("rejected", 0)),
         },
         "topics": topics,
+        "frequentlyIncorrectQuestions": frequently_incorrect,
     })
 
 

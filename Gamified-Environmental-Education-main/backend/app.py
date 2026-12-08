@@ -15,9 +15,10 @@ load_dotenv()
 
 from flask import Flask, g, request, jsonify
 from flask_cors import CORS
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, or_, text
 from sqlalchemy.exc import IntegrityError
 import jwt
+from admin_routes import admin_bp
 from auth_helpers import JWT_AUDIENCE, JWT_ISSUER, require_authenticated_user
 from models import db, AuthSession, Mission, MissionCompletion, User
 import gamification_models  # noqa: F401
@@ -85,6 +86,7 @@ app = Flask(__name__)
 app.register_blueprint(quiz_bp)
 app.register_blueprint(gamification_bp)
 app.register_blueprint(analytics_bp)
+app.register_blueprint(admin_bp)
 app.config["SECRET_KEY"] = security_settings["secret_key"]
 app.config["DEBUG"] = security_settings["debug"]
 app.config["COOKIE_SECURE"] = security_settings["cookie_secure"]
@@ -101,7 +103,7 @@ CORS(
             "origins": security_settings["cors_origins"],
             "supports_credentials": True,
             "allow_headers": ["Content-Type", "Authorization", "X-CSRF-Token"],
-            "methods": ["GET", "POST", "PATCH", "OPTIONS"],
+            "methods": ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         }
     },
 )
@@ -565,7 +567,41 @@ def signin():
 def admin_users():
     if g.current_user.role != "admin":
         return jsonify({"error": "Admin access required"}), 403
-    return jsonify({"users": [user.to_dict() for user in User.query.order_by(User.name).all()]})
+
+    search = (request.args.get("search") or "").strip()
+    role_filter = (request.args.get("role") or "").strip().lower()
+    status_filter = (request.args.get("status") or "").strip().lower()
+    sort_by = (request.args.get("sort") or "name").strip().lower()
+    order = (request.args.get("order") or "asc").strip().lower()
+
+    query = User.query
+    if search:
+        pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                User.name.ilike(pattern),
+                User.email.ilike(pattern),
+                User.username.ilike(pattern),
+            )
+        )
+    if role_filter in ("user", "admin"):
+        query = query.filter(User.role == role_filter)
+    if status_filter == "active":
+        query = query.filter(User.is_active.is_(True))
+    elif status_filter == "inactive":
+        query = query.filter(User.is_active.is_(False))
+
+    sort_columns = {
+        "name": User.name,
+        "xp": User.xp,
+        "eco_coins": User.eco_coins,
+        "id": User.id,
+        "role": User.role,
+    }
+    sort_col = sort_columns.get(sort_by, User.name)
+    query = query.order_by(sort_col.desc() if order == "desc" else sort_col.asc())
+
+    return jsonify({"users": [user.to_dict() for user in query.all()]})
 
 
 @app.route('/admin/users/<int:user_id>', methods=['PATCH'])
