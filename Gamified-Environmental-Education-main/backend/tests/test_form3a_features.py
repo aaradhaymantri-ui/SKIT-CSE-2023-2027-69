@@ -4,6 +4,8 @@ import tempfile
 import unittest
 import zipfile
 
+from PIL import Image
+
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 from app import app, create_access_token, db
@@ -249,12 +251,16 @@ class Form3AFeatureTests(unittest.TestCase):
         challenges = self.client.get("/challenges", headers=s_headers).get_json()["challenges"]
         ch_id = challenges[0]["id"]
 
+        png_buf = io.BytesIO()
+        Image.new("RGB", (4, 4), color="green").save(png_buf, format="PNG")
+        png_buf.seek(0)
+
         submit_res = self.client.post(
             f"/challenges/{ch_id}/submit",
             headers=s_headers,
             data={
                 "reflection": "Carried a cloth bag all week for groceries.",
-                "evidence": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake-image"), "bag.png"),
+                "evidence": (png_buf, "bag.png"),
             },
             content_type="multipart/form-data",
         )

@@ -1,8 +1,10 @@
 from datetime import datetime, time, timedelta
+import io
 import os
 import uuid
 
 from flask import Blueprint, current_app, g, jsonify, request
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import and_, desc, func
 from sqlalchemy.orm import joinedload
 
@@ -18,8 +20,40 @@ from quiz_models import QuizAttempt, UserLevelProgress
 
 gamification_bp = Blueprint("gamification", __name__)
 
-ALLOWED_EVIDENCE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+ALLOWED_IMAGE_FORMATS = {
+    ".jpg": "JPEG",
+    ".jpeg": "JPEG",
+    ".png": "PNG",
+    ".webp": "WEBP",
+}
+ALLOWED_EVIDENCE_EXTS = set(ALLOWED_IMAGE_FORMATS) | {".pdf"}
 MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
+MAX_IMAGE_DIMENSION = 10000
+
+
+def _validate_evidence_payload(ext, raw):
+    """Validate uploaded evidence image with Pillow or verify PDF header."""
+    if ext in ALLOWED_IMAGE_FORMATS:
+        expected_format = ALLOWED_IMAGE_FORMATS[ext]
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                if img.format != expected_format:
+                    return f"Image contents do not match {ext} format"
+                img.verify()
+            with Image.open(io.BytesIO(raw)) as img:
+                width, height = img.size
+                if width <= 0 or height <= 0 or width > MAX_IMAGE_DIMENSION or height > MAX_IMAGE_DIMENSION:
+                    return "Image dimensions are out of allowed bounds"
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+            return "Evidence file is not a valid image"
+        return None
+
+    if ext == ".pdf":
+        if not raw.startswith(b"%PDF-"):
+            return "Evidence file is not a valid PDF"
+        return None
+
+    return "Evidence must be JPG, PNG, WEBP, or PDF"
 
 
 def _uploads_dir():
@@ -255,6 +289,9 @@ def submit_challenge(challenge_id):
         raw = uploaded.read(MAX_EVIDENCE_BYTES + 1)
         if len(raw) > MAX_EVIDENCE_BYTES:
             return jsonify({"error": "Evidence file must be 2 MB or smaller"}), 400
+        validation_error = _validate_evidence_payload(ext, raw)
+        if validation_error:
+            return jsonify({"error": validation_error}), 400
         safe_name = f"{uuid.uuid4().hex}{ext}"
         dest = os.path.join(_uploads_dir(), safe_name)
         with open(dest, "wb") as handle:
