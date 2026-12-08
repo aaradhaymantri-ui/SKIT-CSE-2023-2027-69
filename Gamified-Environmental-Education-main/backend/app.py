@@ -853,7 +853,14 @@ def complete_mission(mission_id):
         points_earned=mission.points
     )
     db.session.add(completion)
-    award_xp_and_coins(user, mission.points, max(5, mission.points // 5))
+    award_xp_and_coins(
+        user,
+        mission.points,
+        max(5, mission.points // 5),
+        source_type="mission",
+        source_id=mission.id,
+        description=f"Completed mission: {mission.title}",
+    )
     try:
         db.session.flush()
         new_badges = evaluate_and_award_badges(user)
