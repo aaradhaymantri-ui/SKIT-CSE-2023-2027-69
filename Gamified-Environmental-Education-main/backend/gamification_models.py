@@ -83,3 +83,33 @@ class ChallengeSubmission(db.Model):
     challenge = db.relationship("Challenge")
     user = db.relationship("User", foreign_keys=[user_id])
     reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+
+
+class RewardTransaction(db.Model):
+    __tablename__ = "reward_transactions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    xp_delta = db.Column(db.Integer, nullable=False, default=0)
+    coin_delta = db.Column(db.Integer, nullable=False, default=0)
+    balance_xp = db.Column(db.Integer, nullable=False, default=0)
+    balance_coins = db.Column(db.Integer, nullable=False, default=0)
+    source_type = db.Column(db.String(40), nullable=False, index=True)
+    source_id = db.Column(db.Integer, nullable=True)
+    description = db.Column(db.String(250), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.now(), index=True)
+
+    user = db.relationship("User")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "xpDelta": self.xp_delta,
+            "coinDelta": self.coin_delta,
+            "balanceXp": self.balance_xp,
+            "balanceCoins": self.balance_coins,
+            "sourceType": self.source_type,
+            "sourceId": self.source_id,
+            "description": self.description,
+            "createdAt": self.created_at.isoformat() if self.created_at else None,
+        }

@@ -2,9 +2,22 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func
 
-from gamification_models import Badge, ChallengeSubmission, UserBadge
+from gamification_models import Badge, Challenge, ChallengeSubmission, RewardTransaction, UserBadge
 from models import MissionCompletion, db
 from quiz_models import QuizAttempt, UserLevelProgress
+
+CATEGORY_CHALLENGE_CRITERIA = {
+    "water_challenges": "water-conservation",
+    "waste_challenges": "waste-management",
+    "energy_challenges": "energy-saving",
+    "climate_challenges": "climate-change",
+    "air_challenges": "air-quality",
+    "biodiversity_challenges": "biodiversity",
+    "lifestyle_challenges": "sustainable-lifestyle",
+    "pollution_challenges": "pollution-control",
+    "mobility_challenges": "green-mobility",
+    "circular_challenges": "circular-economy",
+}
 
 
 def calculate_user_streak(user_id):
@@ -39,10 +52,33 @@ def calculate_user_streak(user_id):
     return streak
 
 
-def award_xp_and_coins(user, xp_delta=0, coin_delta=0):
-    """Persist XP and Eco Coin rewards on the user record."""
-    user.xp = (user.xp or 0) + max(0, int(xp_delta))
-    user.eco_coins = (user.eco_coins or 0) + max(0, int(coin_delta))
+def award_xp_and_coins(
+    user,
+    xp_delta=0,
+    coin_delta=0,
+    source_type="system",
+    source_id=None,
+    description="",
+):
+    """Persist XP and Eco Coin rewards and record an audit transaction."""
+    xp_gain = max(0, int(xp_delta))
+    coin_gain = max(0, int(coin_delta))
+    user.xp = (user.xp or 0) + xp_gain
+    user.eco_coins = (user.eco_coins or 0) + coin_gain
+    if xp_gain > 0 or coin_gain > 0:
+        tx = RewardTransaction(
+            user_id=user.id,
+            xp_delta=xp_gain,
+            coin_delta=coin_gain,
+            balance_xp=user.xp,
+            balance_coins=user.eco_coins,
+            source_type=source_type or "system",
+            source_id=source_id,
+            description=(description or f"{source_type} reward")[:250],
+        )
+        db.session.add(tx)
+        return tx
+    return None
 
 
 def evaluate_and_award_badges(user, attempt=None):
@@ -62,6 +98,8 @@ def evaluate_and_award_badges(user, attempt=None):
         UserLevelProgress.best_score >= 80,
     ).count()
     daily_quizzes = QuizAttempt.query.filter_by(user_id=user.id, is_daily=True).count()
+    total_quizzes = QuizAttempt.query.filter_by(user_id=user.id).count()
+    missions_completed = MissionCompletion.query.filter_by(user_id=user.id).count()
     perfect_scores = QuizAttempt.query.filter(
         QuizAttempt.user_id == user.id,
         QuizAttempt.score_percentage >= 100,
@@ -71,29 +109,19 @@ def evaluate_and_award_badges(user, attempt=None):
     ).count()
     streak = calculate_user_streak(user.id)
 
-    category_approved = dict(
+    category_approved_counts = dict(
         db.session.query(
-            ChallengeSubmission.challenge_id,
+            Challenge.category_slug,
             func.count(ChallengeSubmission.id),
         )
-        .filter_by(user_id=user.id, status="approved")
-        .group_by(ChallengeSubmission.challenge_id)
+        .join(Challenge, ChallengeSubmission.challenge_id == Challenge.id)
+        .filter(
+            ChallengeSubmission.user_id == user.id,
+            ChallengeSubmission.status == "approved",
+        )
+        .group_by(Challenge.category_slug)
         .all()
     )
-    del category_approved  # category-specific totals queried below only if needed
-
-    def approved_for_category(slug):
-        from gamification_models import Challenge
-
-        return (
-            ChallengeSubmission.query.join(Challenge)
-            .filter(
-                ChallengeSubmission.user_id == user.id,
-                ChallengeSubmission.status == "approved",
-                Challenge.category_slug == slug,
-            )
-            .count()
-        )
 
     comeback_ok = False
     if attempt and attempt.passed and attempt.level_id:
@@ -105,44 +133,31 @@ def evaluate_and_award_badges(user, attempt=None):
         comeback_ok = prior_fails >= 2
 
     hour = datetime.now().hour
+    metrics = {
+        "levels_passed": passed_levels,
+        "streak_days": streak,
+        "levels_passed_80": passed_80,
+        "daily_quizzes": daily_quizzes,
+        "total_quizzes": total_quizzes,
+        "missions_completed": missions_completed,
+        "challenges_approved": approved_challenges,
+        "perfect_score": perfect_scores,
+        "comeback_pass": 1 if comeback_ok else 0,
+        "night_quiz": 1 if (attempt is not None and hour >= 21) else 0,
+        "early_quiz": 1 if (attempt is not None and hour < 7) else 0,
+        "eco_coins": user.eco_coins or 0,
+        "xp_total": user.xp or 0,
+    }
+    for ctype, slug in CATEGORY_CHALLENGE_CRITERIA.items():
+        metrics[ctype] = int(category_approved_counts.get(slug, 0))
+
     newly_unlocked = []
     for badge in badges:
         if badge.id in existing_ids:
             continue
 
-        ctype = badge.criteria_type
-        t = badge.threshold
-        eligible = False
-        if ctype == "levels_passed":
-            eligible = passed_levels >= t
-        elif ctype == "streak_days":
-            eligible = streak >= t
-        elif ctype == "levels_passed_80":
-            eligible = passed_80 >= t
-        elif ctype == "daily_quizzes":
-            eligible = daily_quizzes >= t
-        elif ctype == "challenges_approved":
-            eligible = approved_challenges >= t
-        elif ctype == "water_challenges":
-            eligible = approved_for_category("water-conservation") >= t
-        elif ctype == "waste_challenges":
-            eligible = approved_for_category("waste-management") >= t
-        elif ctype == "energy_challenges":
-            eligible = approved_for_category("energy-saving") >= t
-        elif ctype == "perfect_score":
-            eligible = perfect_scores >= t
-        elif ctype == "comeback_pass":
-            eligible = comeback_ok
-        elif ctype == "night_quiz":
-            eligible = attempt is not None and hour >= 21
-        elif ctype == "early_quiz":
-            eligible = attempt is not None and hour < 7
-        elif ctype == "eco_coins":
-            eligible = (user.eco_coins or 0) >= t
-        elif ctype == "xp_total":
-            eligible = (user.xp or 0) >= t
-
-        if eligible:
+        value = metrics.get(badge.criteria_type)
+        if value is not None and value >= badge.threshold:
             db.session.add(UserBadge(user_id=user.id, badge_id=badge.id))
             existing_ids.add(badge.id)
             newly_unlocked.append(badge.to_dict())

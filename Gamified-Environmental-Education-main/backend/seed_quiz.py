@@ -1,4 +1,4 @@
-"""Seed 10 categories, 100 levels, 1,100 questions, 20 badges, and 20 challenges."""
+"""Seed 10 categories, 100 levels, 1,100 questions, 32 badges, and 52 challenges."""
 from gamification_models import Badge, Challenge
 from models import db
 from quiz_models import AnswerOption, Category, Level, QuizQuestion
@@ -134,6 +134,18 @@ BADGES = [
     ("B18", "Eco Scholar", "Pass 25 quiz levels.", "🎓", "levels_passed", 25),
     ("B19", "Halfway Hero", "Pass 50 quiz levels.", "🌿", "levels_passed", 50),
     ("B20", "Green Legend", "Pass all 100 quiz levels.", "🌍", "levels_passed", 100),
+    ("B21", "Action Starter", "Get your first eco challenge approved.", "✅", "challenges_approved", 1),
+    ("B22", "Challenge Legend", "Get 50 eco challenges approved.", "🏅", "challenges_approved", 50),
+    ("B23", "Climate Guardian", "Complete 3 climate change challenges.", "🌡️", "climate_challenges", 3),
+    ("B24", "Clean Air Ally", "Complete 3 air quality challenges.", "🌬️", "air_challenges", 3),
+    ("B25", "Biodiversity Keeper", "Complete 3 biodiversity challenges.", "🦋", "biodiversity_challenges", 3),
+    ("B26", "Mindful Living", "Complete 3 sustainable lifestyle challenges.", "🛍️", "lifestyle_challenges", 3),
+    ("B27", "Pollution Fighter", "Complete 3 pollution control challenges.", "🧹", "pollution_challenges", 3),
+    ("B28", "Green Commuter", "Complete 3 green mobility challenges.", "🚲", "mobility_challenges", 3),
+    ("B29", "Circular Pioneer", "Complete 3 circular economy challenges.", "🔄", "circular_challenges", 3),
+    ("B30", "Mission Explorer", "Complete 5 eco action missions.", "🧭", "missions_completed", 5),
+    ("B31", "Quiz Enthusiast", "Complete 25 quiz attempts.", "📚", "total_quizzes", 25),
+    ("B32", "XP Titan", "Reach 2,500 total XP.", "💎", "xp_total", 2500),
 ]
 
 CHALLENGES = [
@@ -157,6 +169,38 @@ CHALLENGES = [
     ("C18", "Paperless Study Week", "Go paperless for one week of class notes using reusable/digital tools.", "sustainable-lifestyle", 50, 20),
     ("C19", "Neighborhood Bird Water", "Place and refill clean bird-water bowls in summer/dry weeks.", "biodiversity", 45, 15),
     ("C20", "Standby Power Audit", "Identify and switch off phantom standby loads at home.", "energy-saving", 55, 20),
+    ("C21", "Glass & Metal Recycling", "Separate and recycle clean glass jars and aluminum cans for 7 days.", "waste-management", 55, 20),
+    ("C22", "Zero-Waste Lunchbox", "Pack waste-free lunches in reusable containers for 5 days.", "waste-management", 55, 20),
+    ("C23", "Leaf Mulch Pit", "Collect fallen dry leaves for mulching or community composting instead of burning.", "waste-management", 65, 25),
+    ("C24", "Bucket Wash Switch", "Wash a bicycle or vehicle using a single bucket instead of a running hose.", "water-conservation", 50, 20),
+    ("C25", "Faucet Aerator Check", "Check or install low-flow aerators on kitchen or washbasin taps.", "water-conservation", 65, 25),
+    ("C26", "RO Reject Water Reuse", "Capture and reuse RO purifier reject water for mopping or garden plants.", "water-conservation", 60, 25),
+    ("C27", "Short Shower Timer", "Keep showers under 5 minutes for 5 consecutive days.", "water-conservation", 50, 20),
+    ("C28", "24C AC Comfort Pledge", "Set room cooling to 24C or higher and use ceiling fans to save energy.", "energy-saving", 55, 20),
+    ("C29", "Daylight Study Setup", "Use natural daylight instead of artificial bulbs during daytime study.", "energy-saving", 45, 15),
+    ("C30", "Solar Power Field Note", "Document a rooftop solar installation or solar street light in your area.", "energy-saving", 60, 25),
+    ("C31", "Plant-Rich Meal Day", "Choose seasonal plant-based meals for 3 days to cut food carbon footprint.", "climate-change", 55, 20),
+    ("C32", "Carbon Footprint Log", "Calculate your weekly commute and electricity carbon footprint and set a cut target.", "climate-change", 70, 25),
+    ("C33", "Cool Roof Shading", "Use curtains, blinds, or shade plants to reduce daytime indoor heat gain.", "climate-change", 50, 20),
+    ("C34", "Local Seasonal Produce", "Buy locally grown seasonal fruits or vegetables for one week.", "climate-change", 55, 20),
+    ("C35", "No-Burn Yard Pledge", "Keep dry leaves and garden trimmings out of open fires for 14 days.", "air-quality", 60, 25),
+    ("C36", "Indoor Air Plants", "Maintain indoor air-purifying plants and ensure cross-ventilation daily.", "air-quality", 50, 20),
+    ("C37", "AQI Daily Tracker", "Log local AQI readings for 5 days and share clean-air tips with peers.", "air-quality", 55, 20),
+    ("C38", "Green Dust Barrier", "Help water or plant groundcover on bare dusty soil patches near home or campus.", "air-quality", 65, 25),
+    ("C39", "Pollinator Corner", "Grow flowering native herbs or marigolds in pots to support bees and butterflies.", "biodiversity", 65, 25),
+    ("C40", "Campus Biodiversity Map", "Photograph and identify 5 native bird, insect, or plant species locally.", "biodiversity", 70, 30),
+    ("C41", "Seed Ball Drive", "Prepare and disperse 10 native seed balls before local rains.", "biodiversity", 75, 30),
+    ("C42", "Refillable Bottle Habit", "Carry a reusable steel or glass water bottle everywhere for 7 days.", "sustainable-lifestyle", 45, 15),
+    ("C43", "Slow Fashion Swap", "Swap, mend, or re-wear an existing outfit instead of buying fast fashion.", "sustainable-lifestyle", 60, 25),
+    ("C44", "Eco-Friendly Cleaners", "Replace one harsh chemical cleaner with biodegradable citrus/vinegar cleaner.", "sustainable-lifestyle", 55, 20),
+    ("C45", "Oil-Free Drain Pledge", "Collect used cooking oil safely instead of pouring it into kitchen drains.", "pollution-control", 60, 25),
+    ("C46", "Silent Zone Awareness", "Avoid unnecessary honking and observe quiet-zone norms for a week.", "pollution-control", 45, 15),
+    ("C47", "Battery Drop Box", "Set up a small household jar to collect dead batteries for safe recycling.", "pollution-control", 55, 20),
+    ("C48", "Carpool Campus Ride", "Share a carpool or shared auto ride with peers for 3 commutes.", "green-mobility", 60, 25),
+    ("C49", "Trip Chaining Plan", "Combine 3 separate errands into a single planned trip to cut fuel use.", "green-mobility", 50, 20),
+    ("C50", "Tire Pressure Check", "Check vehicle or cycle tire pressure for safer, fuel-efficient rides.", "green-mobility", 45, 15),
+    ("C51", "Glass Jar Upcycle", "Upcycle empty glass jars or containers into planters or desk organizers.", "circular-economy", 55, 20),
+    ("C52", "Textbook Exchange", "Pass on or borrow used textbooks/notes instead of buying brand-new copies.", "circular-economy", 65, 25),
 ]
 
 SCENARIO_CONTEXTS = [
@@ -188,7 +232,7 @@ def _build_question_variants(cat_slug, cat_name, base_items, level_idx, level_ob
 
 
 def seed_all():
-    """Idempotently seed 10 categories, 100 levels, 1,100 questions, 20 badges, and 20 challenges."""
+    """Idempotently seed 10 categories, 100 levels, 1,100 questions, 32 badges, and 52 challenges."""
     cat_by_slug = {c.slug: c for c in Category.query.all()}
     for slug, name, desc, icon in CATEGORIES:
         if slug not in cat_by_slug:
