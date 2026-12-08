@@ -17,14 +17,14 @@
 
 # EcoLearning Platform 🌱
 
-EcoLearning Platform is an interactive and engaging educational tool designed for both students and educators. It bridges the gap between theoretical knowledge and practical application through games, learning modules, and real-time dashboards.
+EcoLearning Platform is an interactive sustainability app with environmental dashboards, learning modules, games, missions, and a separate admin panel.
 
 ---
 
 ## ✨ Key Features
 
-### For Students
-- **Personalized Dashboard:** Track progress with Eco-Points, challenges completed, badges earned, and current rank.  
+### User Features
+- **Personalized Dashboard:** Track Eco-Points, completed missions, badges, and streaks.
 - **Interactive Eco-Games Hub:** Play six unique games designed to teach core environmental concepts.  
 - **Games Include:**
   - **Waste Sorting Challenge:** Drag-and-drop items into Recyclable, Organic, Electronic, and Hazardous bins.  
@@ -34,18 +34,19 @@ EcoLearning Platform is an interactive and engaging educational tool designed fo
   - **EcoCatchers:** Catch beneficial items while avoiding harmful ones.  
   - **Eco-Popper:** Pop "good" bubbles to score points and learn facts while avoiding "bad" bubbles.  
 - **Structured Learning Modules:** Flashcards covering topics like Air Quality, Water Pollution, and Soil Degradation.  
-- **Competitive Leaderboards:** Track rankings with filters for "This Week," "This Month," and "All Time."  
 - **Rewarding Profile System:** Showcases earned badges and achievements.  
 - **Smart EcoBot Assistant:** A chatbot offering sustainability tips and answering questions.
-- **Eco Action Missions:** Complete daily and weekly real-world actions, submit short reflections, earn Eco-Points, and build a streak.
+- **Eco Action Missions:** Complete available daily and weekly real-world actions, submit short reflections, earn Eco-Points, and build a streak.
 
-### For Teachers
-- **Live Environmental Dashboard:** Monitor key environmental metrics such as AQI, Temperature, Humidity, and CO₂ levels in real time.  
-- **Teacher-Specific Dashboard:** Monitor student progress and class performance.  
-- **Custom Game Creator:** Easily create quizzes, word puzzles, and drag-and-drop activities through a step-by-step form.
-- **Class Eco Missions:** Assign daily or weekly actions to your class and review completion, reflections, points, and student streaks.
+### Admin Features
+- Admins sign in through the normal `/signin` form; successful admin sign-in redirects to the protected `/admin` panel. There is no separate public admin login.
+- The host-controlled `ROOT_ADMIN_EMAIL` account is the top-level admin and is the only account that can promote or demote other admins. Other admins may manage regular user account status.
+- The top-level admin email defaults to `aaradhaymantri@gmail.com` and can be overridden through the backend environment. A matching existing account is promoted during the non-destructive startup migration; if it does not exist, signing up with that email after Supabase OTP verification creates the top-level admin account.
+- The API prevents non-admin access, prevents changes to the top-level admin account, and preserves at least one active admin.
 
-To use missions, register student and teacher accounts with the same school and class name. Choose a username at signup; leaderboard entries display as `BOT <username>` and include only bots from the signed-in student's school and class. Leaderboard points come from mission completions and can be filtered by week, month, or all time. Students can sign up directly; teacher accounts require the configured `TEACHER_SIGNUP_CODE` invitation. Signup validates names, ten-digit phone numbers, and email address format on both frontend and backend; it does not send email or require administrator email settings. The profile and student/teacher dashboard routes require sign-in; the profile API returns only the account identified by the signed-in session. Access JWTs live in frontend memory; refresh tokens are rotated, stored server-side as hashes, and sent only in an HttpOnly cookie. No authentication token is stored in local storage. The app has no administrator role or user-profile admin endpoint.
+User signup validates the name, email, and E.164 phone number, sends a six-digit email OTP through Supabase Auth, and creates the account only after email verification. Usernames are generated internally from the user's name and are not required or exposed in account forms. Existing account rows, profile data, mission records, usernames, and admin roles are retained; startup normalizes legacy account roles to either `user` or `admin` without deleting records.
+
+Configure the Supabase email provider and an email template that displays the OTP token (`{{ .Token }}`). Put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in the repository-root `.env.local`; Vite and the backend load that file. The backend also accepts `SUPABASE_URL` and `SUPABASE_ANON_KEY` if those are set in its process environment. The frontend key must be the Supabase anon/publishable key, never the service-role key. Protected user and admin routes require sign-in; the profile API returns only the account identified by the signed-in session. Access JWTs live in frontend memory; refresh tokens are rotated, stored server-side as hashes, and sent only in an HttpOnly cookie. No EcoQuest authentication token is stored in local storage.
 
 ### Backend security configuration
 
@@ -53,11 +54,15 @@ Run these commands from `backend` in PowerShell for local development. Keep the 
 
 ```powershell
 $env:SECRET_KEY = python -c "import secrets; print(secrets.token_urlsafe(48))"
-$env:TEACHER_SIGNUP_CODE = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:SUPABASE_URL = "https://your-project.supabase.co"
+$env:SUPABASE_ANON_KEY = "your-supabase-anon-key"
 python app.py
 ```
 
-Set `APP_ENV=production`, `SECRET_KEY` (at least 32 characters), and `CORS_ORIGINS` (a comma-separated list of exact trusted frontend origins) in the production environment. Production startup fails if the secret or CORS allowlist is missing; do not enable Flask debug mode in production. Production authentication cookies are Secure and require HTTPS. Teacher account creation stays disabled until a `TEACHER_SIGNUP_CODE` of at least 24 characters is configured. The frontend can be pointed at a different API origin with `VITE_API_URL`; the API origin must be listed in `CORS_ORIGINS`.
+Set `APP_ENV=production`, `SECRET_KEY` (at least 32 characters), and `CORS_ORIGINS` (a comma-separated list of exact trusted frontend origins) in the production environment. Production startup fails if the secret or CORS allowlist is missing; do not enable Flask debug mode in production. Production authentication cookies are Secure and require HTTPS. Preserve at least one active admin account; admin management enforces this. The frontend can be pointed at a different API origin with `VITE_API_URL`; the API origin must be listed in `CORS_ORIGINS`.
+Set `ROOT_ADMIN_EMAIL` on the backend host to control which verified email receives top-level admin access. Its default is `aaradhaymantri@gmail.com`; only the host should change this value. To activate the default account, sign up with that email and verify it through the configured Supabase OTP flow, or restart the backend if that account already exists.
+
+Create repository-root `.env.local` with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then restart Vite and the backend after changing environment values. Keep `.env.local` private and uncommitted. Configure these Supabase values before enabling signup.
 
 Access JWTs expire after 10 minutes. The refresh cookie has a 30-day maximum lifetime and is rotated on use; logout revokes the server-side refresh session. Refresh and logout requests require an allowlisted `Origin` and a CSRF token. Existing users may need to sign in again after upgrading because the old bearer-token sessions are not migrated.
 
@@ -73,7 +78,7 @@ Use the [security test tracker](./docs/SECURITY_TEST_TRACKER.md) to record autom
 
 ## 🗓️ Six-Week Delivery Plan
 
-See the [six-week sprint plan](./docs/SIX_WEEK_SPRINT_PLAN.md) for the weekly goals, security work starting today, and a sprint progress board to update at each review.
+The [six-week sprint plan](./docs/SIX_WEEK_SPRINT_PLAN.md) is retained as historical planning material from the previous role-based product scope; teacher/student milestones no longer describe the active app.
 
 ---
 
@@ -92,4 +97,24 @@ Follow these steps to set up the project locally.
 ### Prerequisites
 - Node.js & npm (for frontend)  
 - Python & pip (for backend)  
-- Git 
+- Git
+
+Open two PowerShell terminals from the project root. Configure the backend and Supabase environment variables described above before running the API:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python app.py
+```
+
+In the second terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+The Vite development server prints the local frontend URL. All accounts sign in at `/signin`; admins are redirected to `/admin` after authentication.

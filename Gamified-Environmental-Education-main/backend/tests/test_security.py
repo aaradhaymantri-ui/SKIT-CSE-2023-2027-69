@@ -16,26 +16,28 @@ from app import (
     create_access_token,
     db,
     get_security_settings,
+    migrate_legacy_accounts,
     set_auth_cookies,
+    verify_supabase_email_token,
 )
 from models import AuthSession, Mission, User
 
 
 class SecurityTests(unittest.TestCase):
     def setUp(self):
-        self.original_teacher_signup_code = app.config["TEACHER_SIGNUP_CODE"]
         app.config.update(TESTING=True)
         with app.app_context():
             db.drop_all()
             db.create_all()
-            self.teacher = self.create_user(
-                "teacher@example.test", "teacher", "teacher", "Class 1", "School A"
+            self.admin = self.create_user(
+                "admin@example.test", "admin", "admin", "Class 1", "School A",
+                is_super_admin=True,
             )
-            self.student = self.create_user(
-                "student@example.test", "student", "student", "Class 1", "School A"
+            self.user = self.create_user(
+                "user@example.test", "user", "user", "Class 1", "School A"
             )
-            self.other_student = self.create_user(
-                "other@example.test", "other", "student", "Class 2", "School B"
+            self.other_user = self.create_user(
+                "other@example.test", "other", "user", "Class 2", "School B"
             )
             self.mission = Mission(
                 title="Save water",
@@ -44,24 +46,23 @@ class SecurityTests(unittest.TestCase):
                 points=10,
                 class_name="Class 1",
                 school="School A",
-                created_by=self.teacher.id,
+                created_by=self.admin.id,
             )
             db.session.add(self.mission)
             db.session.commit()
-            self.teacher_id = self.teacher.id
-            self.student_id = self.student.id
-            self.other_student_id = self.other_student.id
+            self.admin_id = self.admin.id
+            self.user_id = self.user.id
+            self.other_user_id = self.other_user.id
             self.mission_id = self.mission.id
         self.client = app.test_client()
 
     def tearDown(self):
-        app.config["TEACHER_SIGNUP_CODE"] = self.original_teacher_signup_code
         with app.app_context():
             db.session.remove()
             db.drop_all()
 
     @staticmethod
-    def create_user(email, username, role, class_name, school):
+    def create_user(email, username, role, class_name, school, is_super_admin=False):
         user = User(
             name=username.title(),
             username=username,
@@ -69,6 +70,7 @@ class SecurityTests(unittest.TestCase):
             class_name=class_name,
             school=school,
             role=role,
+            is_super_admin=is_super_admin,
         )
         user.set_password("correct horse battery staple")
         db.session.add(user)
@@ -82,6 +84,14 @@ class SecurityTests(unittest.TestCase):
         return {
             "Authorization": f"Bearer {create_access_token(user)}"
         }
+
+    def post_signup(self, payload):
+        with patch("app.verify_supabase_email_token", return_value=True):
+            return self.client.post(
+                "/signup",
+                headers={"Authorization": "Bearer verified-test-token"},
+                json=payload,
+            )
 
     def test_production_requires_long_secret_and_explicit_origins(self):
         with self.assertRaisesRegex(RuntimeError, "SECRET_KEY"):
@@ -156,7 +166,7 @@ class SecurityTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         expired_token = jwt.encode(
             {
-                "sub": str(self.student_id),
+                "sub": str(self.user_id),
                 "iat": now - timedelta(minutes=2),
                 "exp": now - timedelta(minutes=1),
                 "iss": JWT_ISSUER,
@@ -176,7 +186,7 @@ class SecurityTests(unittest.TestCase):
             "/signin",
             headers={"Origin": "http://localhost:5173"},
             json={
-                "email": "student@example.test",
+                "email": "user@example.test",
                 "password": "correct horse battery staple",
             },
         )
@@ -193,7 +203,7 @@ class SecurityTests(unittest.TestCase):
             if cookie.startswith("ecoquest_refresh=")
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(decoded["sub"], str(self.student_id))
+        self.assertEqual(decoded["sub"], str(self.user_id))
         self.assertLessEqual(decoded["exp"] - decoded["iat"], ACCESS_TOKEN_MINUTES * 60)
         self.assertIn("HttpOnly", refresh_cookie)
         self.assertNotIn("refreshToken", data)
@@ -229,7 +239,7 @@ class SecurityTests(unittest.TestCase):
             "/signin",
             headers={"Origin": "https://untrusted.example"},
             json={
-                "email": "student@example.test",
+                "email": "user@example.test",
                 "password": "correct horse battery staple",
             },
         )
@@ -240,7 +250,7 @@ class SecurityTests(unittest.TestCase):
             "/signin",
             headers={"Origin": "http://localhost:5173"},
             json={
-                "email": "student@example.test",
+                "email": "user@example.test",
                 "password": "correct horse battery staple",
             },
         )
@@ -292,7 +302,7 @@ class SecurityTests(unittest.TestCase):
             "/signin",
             headers={"Origin": "http://localhost:5173"},
             json={
-                "email": "student@example.test",
+                "email": "user@example.test",
                 "password": "correct horse battery staple",
             },
         )
@@ -310,7 +320,7 @@ class SecurityTests(unittest.TestCase):
             "/signin",
             headers={"Origin": "http://localhost:5173"},
             json={
-                "email": "student@example.test",
+                "email": "user@example.test",
                 "password": "correct horse battery staple",
             },
         )
@@ -330,62 +340,269 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(logout.status_code, 200)
         self.assertEqual(csrf.status_code, 401)
 
-    def test_student_cannot_access_teacher_dashboard(self):
-        response = self.client.get(
+    def test_legacy_role_routes_are_removed_and_missions_are_for_all_users(self):
+        legacy_route = self.client.get(
             "/teacher/missions",
-            headers=self.auth_header(self.student_id),
+            headers=self.auth_header(self.user_id),
         )
-        self.assertEqual(response.status_code, 403)
+        missions = self.client.get(
+            "/missions",
+            headers=self.auth_header(self.user_id),
+        )
+        create_mission = self.client.post(
+            "/missions",
+            headers=self.auth_header(self.user_id),
+            json={},
+        )
+        self.assertEqual(legacy_route.status_code, 404)
+        self.assertEqual(missions.status_code, 200)
+        self.assertEqual(len(missions.get_json()["missions"]), 1)
+        self.assertEqual(create_mission.status_code, 405)
 
-    def test_student_cannot_complete_mission_from_another_class(self):
+    def test_legacy_account_migration_preserves_user_data_and_admins(self):
+        with app.app_context():
+            existing_id = self.user_id
+            legacy_user = db.session.get(User, existing_id)
+            legacy_user.role = "student"
+            legacy_user.username = "retained-handle"
+            legacy_user.school = "Retained School"
+            legacy_user.class_name = "Retained Class"
+            db.session.commit()
+
+            migrate_legacy_accounts()
+
+            migrated = db.session.get(User, existing_id)
+            self.assertEqual(migrated.role, "user")
+            self.assertEqual(migrated.username, "retained-handle")
+            self.assertEqual(migrated.school, "Retained School")
+            self.assertEqual(migrated.class_name, "Retained Class")
+            original_root_email = app.config["ROOT_ADMIN_EMAIL"]
+            try:
+                app.config["ROOT_ADMIN_EMAIL"] = migrated.email
+                migrated.role = "user"
+                migrated.is_super_admin = False
+                migrated.is_active = False
+                db.session.commit()
+
+                migrate_legacy_accounts()
+
+                self.assertEqual(migrated.role, "admin")
+                self.assertTrue(migrated.is_super_admin)
+                self.assertTrue(migrated.is_active)
+            finally:
+                app.config["ROOT_ADMIN_EMAIL"] = original_root_email
+            self.assertEqual(
+                User.query.filter_by(id=self.admin_id).one().role,
+                "admin",
+            )
+
+    def test_any_signed_in_user_can_complete_an_existing_mission(self):
         response = self.client.post(
             f"/missions/{self.mission_id}/complete",
-            headers=self.auth_header(self.other_student_id),
+            headers=self.auth_header(self.other_user_id),
             json={"reflection": "I saved water by using less today."},
         )
-        self.assertEqual(response.status_code, 404)
-
-    def test_public_signup_cannot_assign_teacher_role_without_invitation(self):
-        payload = {
-            "name": "New Teacher",
-            "username": "newteacher",
-            "phone": "9876543210",
-            "email": "newteacher@example.test",
-            "className": "Class 1",
-            "school": "School A",
-            "role": "teacher",
-            "password": "a secure password",
-        }
-        response = self.client.post("/signup", json=payload)
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("invitation code", response.get_json()["error"])
-
-    def test_teacher_signup_requires_and_accepts_configured_invitation(self):
-        app.config["TEACHER_SIGNUP_CODE"] = "invite-code-with-at-least-24-chars"
-        payload = {
-            "name": "New Teacher",
-            "username": "newteacher",
-            "phone": "9876543210",
-            "email": "newteacher@example.test",
-            "className": "Class 1",
-            "school": "School A",
-            "role": "teacher",
-            "teacherSignupCode": app.config["TEACHER_SIGNUP_CODE"],
-            "password": "a secure password",
-        }
-        response = self.client.post("/signup", json=payload)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.get_json()["user"]["role"], "teacher")
+        self.assertEqual(response.get_json()["stats"]["completedCount"], 1)
 
-    def test_signup_accepts_valid_email_without_email_delivery_configuration(self):
-        response = self.client.post("/signup", json={
-            "name": "New Student",
-            "username": "newstudent",
-            "phone": "9876543210",
-            "email": "newstudent@example.test",
-            "rollNumber": "12345",
-            "className": "Class 1",
-            "school": "School A",
+    def test_admin_uses_normal_login_and_separate_admin_endpoint_is_removed(self):
+        admin_login = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={
+                "email": "admin@example.test",
+                "password": "correct horse battery staple",
+            },
+        )
+        removed_admin_login = self.client.post(
+            "/admin/login",
+            headers={"Origin": "http://localhost:5173"},
+            json={
+                "email": "admin@example.test",
+                "password": "correct horse battery staple",
+            },
+        )
+        self.assertEqual(admin_login.status_code, 200)
+        self.assertEqual(admin_login.get_json()["user"]["role"], "admin")
+        self.assertTrue(admin_login.get_json()["user"]["is_super_admin"])
+        self.assertEqual(removed_admin_login.status_code, 404)
+
+    def test_admin_user_management_requires_admin_and_preserves_an_admin(self):
+        denied = self.client.get(
+            "/admin/users",
+            headers=self.auth_header(self.user_id),
+        )
+        allowed = self.client.get(
+            "/admin/users",
+            headers=self.auth_header(self.admin_id),
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(len(allowed.get_json()["users"]), 3)
+
+        demote_self = self.client.patch(
+            f"/admin/users/{self.admin_id}",
+            headers=self.auth_header(self.admin_id),
+            json={"role": "user"},
+        )
+        self.assertEqual(demote_self.status_code, 400)
+        with app.app_context():
+            self.assertEqual(User.query.filter_by(role="admin", is_active=True).count(), 1)
+
+    def test_only_top_level_admin_can_promote_or_demote_accounts(self):
+        with app.app_context():
+            regular_admin = db.session.get(User, self.user_id)
+            regular_admin.role = "admin"
+            db.session.commit()
+
+        response = self.client.patch(
+            f"/admin/users/{self.other_user_id}",
+            headers=self.auth_header(self.user_id),
+            json={"role": "admin"},
+        )
+        self.assertEqual(response.status_code, 403)
+        with app.app_context():
+            target = db.session.get(User, self.other_user_id)
+            self.assertEqual(target.role, "user")
+
+    def test_admin_can_manage_user_status_and_role(self):
+        headers = self.auth_header(self.admin_id)
+        deactivated = self.client.patch(
+            f"/admin/users/{self.user_id}",
+            headers=headers,
+            json={"is_active": False},
+        )
+        blocked_login = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={
+                "email": "user@example.test",
+                "password": "correct horse battery staple",
+            },
+        )
+        reactivated = self.client.patch(
+            f"/admin/users/{self.user_id}",
+            headers=headers,
+            json={"is_active": True},
+        )
+        promoted = self.client.patch(
+            f"/admin/users/{self.user_id}",
+            headers=headers,
+            json={"role": "admin"},
+        )
+        normal_login_after_promotion = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={
+                "email": "user@example.test",
+                "password": "correct horse battery staple",
+            },
+        )
+        self.assertEqual(deactivated.status_code, 200)
+        self.assertEqual(blocked_login.status_code, 401)
+        self.assertEqual(reactivated.status_code, 200)
+        self.assertEqual(promoted.status_code, 200)
+        self.assertEqual(normal_login_after_promotion.status_code, 200)
+        self.assertEqual(normal_login_after_promotion.get_json()["user"]["role"], "admin")
+
+    def test_admin_cannot_remove_the_last_active_admin(self):
+        response = self.client.patch(
+            f"/admin/users/{self.admin_id}",
+            headers=self.auth_header(self.admin_id),
+            json={"is_active": False},
+        )
+        self.assertEqual(response.status_code, 400)
+        with app.app_context():
+            self.assertEqual(User.query.filter_by(role="admin", is_active=True).count(), 1)
+
+    def test_signup_cannot_assign_privileged_role_and_generates_username(self):
+        payload = {
+            "name": "New User",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
+            "role": "admin",
+            "username": "chosen-by-user",
+            "password": "a secure password",
+        }
+        response = self.post_signup(payload)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["user"]["role"], "user")
+        self.assertNotIn("username", response.get_json()["user"])
+        with app.app_context():
+            created = User.query.filter_by(email="newuser@example.test").one()
+            self.assertEqual(created.username, "new-user")
+
+    def test_configured_top_level_admin_is_granted_admin_access_after_verified_signup(self):
+        previous_email = app.config["ROOT_ADMIN_EMAIL"]
+        app.config["ROOT_ADMIN_EMAIL"] = "host@example.test"
+        try:
+            response = self.post_signup({
+                "name": "Host Admin",
+                "phone": "+919876543210",
+                "email": "host@example.test",
+                "password": "a secure password",
+            })
+        finally:
+            app.config["ROOT_ADMIN_EMAIL"] = previous_email
+
+        self.assertEqual(response.status_code, 201)
+        account = response.get_json()["user"]
+        self.assertEqual(account["role"], "admin")
+        self.assertTrue(account["is_super_admin"])
+
+    def test_signup_requires_a_supabase_verified_email_token(self):
+        payload = {
+            "name": "New User",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
+            "password": "a secure password",
+        }
+        missing_token = self.client.post("/signup", json=payload)
+        self.assertEqual(missing_token.status_code, 401)
+
+        with patch("app.verify_supabase_email_token", return_value=False):
+            invalid_token = self.client.post(
+                "/signup",
+                headers={"Authorization": "Bearer invalid-token"},
+                json=payload,
+            )
+        self.assertEqual(invalid_token.status_code, 401)
+
+    @patch("app.requests.get")
+    def test_supabase_token_verification_matches_confirmed_email(self, mock_get):
+        mock_response = mock_get.return_value
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "email": "verified@example.test",
+            "email_confirmed_at": "2026-10-22T00:00:00Z",
+        }
+        with patch.dict(os.environ, {
+            "SUPABASE_URL": "https://project.supabase.co/",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        }):
+            verified = verify_supabase_email_token(
+                "verified-access-token", "VERIFIED@example.test"
+            )
+            mismatched = verify_supabase_email_token(
+                "verified-access-token", "other@example.test"
+            )
+
+        self.assertTrue(verified)
+        self.assertFalse(mismatched)
+        mock_get.assert_called_with(
+            "https://project.supabase.co/auth/v1/user",
+            headers={
+                "apikey": "public-test-key",
+                "Authorization": "Bearer verified-access-token",
+            },
+            timeout=5,
+        )
+
+    def test_signup_accepts_valid_email_after_supabase_verification(self):
+        response = self.post_signup({
+            "name": "New User",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
             "password": "a secure password",
         })
         self.assertEqual(response.status_code, 201)
@@ -393,50 +610,61 @@ class SecurityTests(unittest.TestCase):
         signin = self.client.post(
             "/signin",
             headers={"Origin": "http://localhost:5173"},
-            json={"email": "newstudent@example.test", "password": "a secure password"},
+            json={"email": "newuser@example.test", "password": "a secure password"},
         )
         self.assertEqual(signin.status_code, 200)
+        with app.app_context():
+            account = User.query.filter_by(email="newuser@example.test").one()
+            self.assertEqual(account.username, "new-user")
+            self.assertEqual(account.role, "user")
 
     def test_signup_rejects_short_passwords(self):
-        response = self.client.post("/signup", json={
-            "name": "New Student",
-            "username": "newstudent",
-            "phone": "9876543210",
-            "email": "newstudent@example.test",
-            "className": "Class 1",
-            "school": "School A",
-            "role": "student",
+        response = self.post_signup({
+            "name": "New User",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
             "password": "short",
         })
         self.assertEqual(response.status_code, 400)
 
     def test_signup_rejects_numeric_names(self):
-        response = self.client.post("/signup", json={
+        response = self.post_signup({
             "name": "123456",
-            "username": "newstudent",
-            "phone": "9876543210",
-            "email": "newstudent@example.test",
-            "className": "Class 1",
-            "school": "School A",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
             "password": "a secure password",
         })
         self.assertEqual(response.status_code, 400)
         self.assertIn("valid name", response.get_json()["error"])
 
-    def test_signup_rejects_phone_numbers_that_are_not_exactly_ten_digits(self):
-        for phone in ("12345678", "12345678901", "12345abcde"):
+    def test_signup_rejects_phone_numbers_that_are_not_indian_e164_mobile_numbers(self):
+        for phone in (
+            "9876543210",
+            "+14155552671",
+            "+910987654321",
+            "+915987654321",
+            "+91987654321",
+            "+9198765432100",
+            "+91abcdefghij",
+        ):
             with self.subTest(phone=phone):
-                response = self.client.post("/signup", json={
-                    "name": "New Student",
-                    "username": "newstudent",
+                response = self.post_signup({
+                    "name": "New User",
                     "phone": phone,
-                    "email": "newstudent@example.test",
-                    "className": "Class 1",
-                    "school": "School A",
+                    "email": "newuser@example.test",
                     "password": "a secure password",
                 })
                 self.assertEqual(response.status_code, 400)
-                self.assertIn("exactly 10 digits", response.get_json()["error"])
+                self.assertIn("+91", response.get_json()["error"])
+
+    def test_signup_accepts_valid_indian_mobile_number(self):
+        response = self.post_signup({
+            "name": "Indian User",
+            "phone": "+919876543210",
+            "email": "indianuser@example.test",
+            "password": "a secure password",
+        })
+        self.assertEqual(response.status_code, 201)
 
     def test_signup_rejects_malformed_email_addresses(self):
         for email in (
@@ -448,74 +676,38 @@ class SecurityTests(unittest.TestCase):
             "person@-example.com",
         ):
             with self.subTest(email=email):
-                response = self.client.post("/signup", json={
-                    "name": "New Student",
-                    "username": "newstudent",
-                    "phone": "9876543210",
+                response = self.post_signup({
+                    "name": "New User",
+                    "phone": "+919876543210",
                     "email": email,
-                    "className": "Class 1",
-                    "school": "School A",
                     "password": "a secure password",
                 })
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("valid email", response.get_json()["error"])
 
     def test_signup_accepts_standard_email_addresses(self):
-        response = self.client.post("/signup", json={
-            "name": "New Student",
-            "username": "newstudent",
-            "phone": "9876543210",
+        response = self.post_signup({
+            "name": "New User",
+            "phone": "+919876543210",
             "email": "first.last+tag@example-domain.com",
-            "rollNumber": "12345",
-            "className": "Class 1",
-            "school": "School A",
             "password": "a secure password",
         })
         self.assertEqual(response.status_code, 201)
 
-    def test_signup_rejects_unicode_usernames_and_missing_student_roll_number(self):
-        payload = {
-            "name": "New Student",
-            "username": "newstudent",
-            "phone": "9876543210",
-            "email": "newstudent@example.test",
-            "rollNumber": "12345",
-            "className": "Class 1",
-            "school": "School A",
-            "password": "a secure password",
-        }
-        unicode_username = {**payload, "username": "élève"}
-        response = self.client.post("/signup", json=unicode_username)
-        self.assertEqual(response.status_code, 400)
-
-        missing_roll_number = {**payload, "rollNumber": ""}
-        response = self.client.post("/signup", json=missing_roll_number)
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("Roll number", response.get_json()["error"])
-
     def test_signup_rejects_values_longer_than_database_field_limits(self):
         base_payload = {
-            "name": "New Student",
-            "username": "newstudent",
-            "phone": "9876543210",
-            "email": "newstudent@example.test",
-            "rollNumber": "12345",
-            "className": "Class 1",
-            "school": "School A",
+            "name": "New User",
+            "phone": "+919876543210",
+            "email": "newuser@example.test",
             "password": "a secure password",
         }
         cases = (
             ("email", "a" * 90 + "@example.com"),
-            ("rollNumber", "r" * 51),
-            ("className", "c" * 51),
-            ("school", "s" * 101),
+            ("name", "n" * 101),
         )
         for field, value in cases:
             with self.subTest(field=field):
-                response = self.client.post(
-                    "/signup",
-                    json={**base_payload, "username": "newstudent", field: value},
-                )
+                response = self.post_signup({**base_payload, field: value})
                 self.assertEqual(response.status_code, 400)
 
     def test_signup_rejects_non_object_json(self):

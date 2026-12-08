@@ -2,9 +2,8 @@ import React from "react";
 import { Link } from "react-router-dom";
 
 const navItems = [
-  { id: "dashboard", label: "Dashboard", icon: "🏠", path: "/studentdashboard" },
+  { id: "dashboard", label: "Dashboard", icon: "🏠", path: "/dashboard" },
   { id: "games", label: "Games", icon: "🎯", path: "/games" },
-  { id: "leaderboard", label: "Leaderboard", icon: "🏆", path: "/leaderboard" },
   { id: "profile", label: "Profile & Rewards", icon: "👤", path: "/profile" },
   { id: "learn", label: "Learn", icon: "📚", path: "/learntopics" },
 ];
