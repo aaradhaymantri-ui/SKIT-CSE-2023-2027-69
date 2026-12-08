@@ -119,8 +119,15 @@ function NavigationSection() {
 }
 
 // Dashboard Layout
-function DashboardContent({ user, analyticsTopics, quizAttempts, onStatsChange }) {
-function DashboardContent({ user, onStatsChange, nextChallenge, topRecommendation, levelsPassed }) {
+function DashboardContent({
+  user,
+  analyticsTopics,
+  quizAttempts,
+  onStatsChange,
+  nextChallenge,
+  topRecommendation,
+  levelsPassed,
+}) {
   return (
     <div className="max-w-6xl mx-auto px-6 py-6 space-y-6">
       {/* Hero Banner */}
@@ -258,17 +265,6 @@ export default function UserDashboard() {
           authFetch(`${API_URL}/analytics/me`),
         ]);
       })
-      .then(async (sumRes) => {
-        if (!sumRes || !sumRes.ok || cancelled) return;
-        const summary = await sumRes.json();
-        if (cancelled) return;
-        setUser((current) => ({
-          ...current,
-          ecoPoints: summary.xp ?? current.ecoPoints,
-          ecoCoins: summary.ecoCoins ?? current.ecoCoins,
-          badges: summary.unlockedBadgesCount ?? current.badges,
-          streak: summary.streak ?? current.streak,
-        }));
       .then(async (responses) => {
         if (!responses || cancelled) return;
         const [sumRes, chRes, anaRes] = responses;
@@ -278,6 +274,7 @@ export default function UserDashboard() {
             setUser((current) => ({
               ...current,
               ecoPoints: summary.xp ?? current.ecoPoints,
+              ecoCoins: summary.ecoCoins ?? current.ecoCoins,
               badges: summary.unlockedBadgesCount ?? current.badges,
               streak: summary.streak ?? current.streak,
             }));
@@ -296,6 +293,7 @@ export default function UserDashboard() {
         if (anaRes?.ok) {
           const anaData = await anaRes.json();
           if (!cancelled) {
+            if (anaData?.topics) setAnalyticsTopics(anaData.topics);
             setTopRecommendation((anaData.revisionRecommendations || [])[0] || null);
           }
         }
@@ -304,14 +302,11 @@ export default function UserDashboard() {
         console.error("Could not verify the signed-in dashboard user.", error);
       });
 
-    Promise.all([
-      authFetch(`${API_URL}/analytics/me`).then((r) => (r.ok ? r.json() : null)),
-      fetchQuizHistory().catch(() => []),
-    ]).then(([anaData, histRows]) => {
-      if (cancelled) return;
-      if (anaData?.topics) setAnalyticsTopics(anaData.topics);
-      if (Array.isArray(histRows)) setQuizAttempts(histRows);
-    });
+    fetchQuizHistory()
+      .then((histRows) => {
+        if (!cancelled && Array.isArray(histRows)) setQuizAttempts(histRows);
+      })
+      .catch(() => {});
 
     return () => { cancelled = true; };
   }, [navigate]);
@@ -336,7 +331,6 @@ export default function UserDashboard() {
             user={user}
             analyticsTopics={analyticsTopics}
             quizAttempts={quizAttempts}
-            onStatsChange={updateMissionStats}
             onStatsChange={updateMissionStats}
             nextChallenge={nextChallenge}
             topRecommendation={topRecommendation}

@@ -12,7 +12,6 @@ export default function Profile() {
   const navigate = useNavigate();
   const [profile, setProfile] = useState(null);
   const [summary, setSummary] = useState(emptySummary);
-  const [analytics, setAnalytics] = useState({ topics: [], weakTopics: [] });
   const [attempts, setAttempts] = useState([]);
   const [analytics, setAnalytics] = useState({ topics: [], weakTopics: [], revisionRecommendations: [] });
   const [recoveryQuestion, setRecoveryQuestion] = useState("");
