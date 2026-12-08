@@ -46,20 +46,41 @@ function DashboardCards({ user }) {
   );
 }
 
-// Quick Start Panel
-function QuickStart() {
+// Quick Start Panel (backed by real database challenges & analytics)
+function QuickStart({ nextChallenge, topRecommendation, levelsPassed }) {
   return (
     <div>
       <h2 className="font-bold text-2xl mb-4">Quick Start</h2>
       <div className="space-y-4">
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <h3 className="font-semibold text-gray-800">Next Challenge: Tree Guardians</h3>
-          <p className="text-sm text-gray-600">Find and report on a tree in your local park. (+75 EP)</p>
-        </div>
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <h3 className="font-semibold text-gray-800">Featured Game: Recycle Sort-Off</h3>
-          <p className="text-sm text-gray-600">Test your waste sorting skills and earn (+50 EP)!</p>
-        </div>
+        {nextChallenge ? (
+          <Link to="/challenges" className="block bg-gray-50 p-4 rounded-lg hover:bg-emerald-50/70 transition">
+            <h3 className="font-semibold text-gray-800">Next Challenge: {nextChallenge.title}</h3>
+            <p className="text-sm text-gray-600 mt-1">
+              {nextChallenge.description} (+{nextChallenge.xpReward} XP · +{nextChallenge.coinReward} Coins)
+            </p>
+          </Link>
+        ) : (
+          <Link to="/challenges" className="block bg-gray-50 p-4 rounded-lg hover:bg-emerald-50/70 transition">
+            <h3 className="font-semibold text-gray-800">Eco Challenges</h3>
+            <p className="text-sm text-gray-600 mt-1">Review your submitted challenges or check approved rewards.</p>
+          </Link>
+        )}
+
+        {topRecommendation ? (
+          <Link to="/quiz" className="block bg-amber-50/80 p-4 rounded-lg hover:bg-amber-100/70 transition">
+            <h3 className="font-semibold text-amber-950">Focus Topic: {topRecommendation.categoryName} ({topRecommendation.accuracy}%)</h3>
+            <p className="text-sm text-amber-900 mt-1">{topRecommendation.recommendedAction}</p>
+          </Link>
+        ) : (
+          <Link to="/quiz" className="block bg-gray-50 p-4 rounded-lg hover:bg-emerald-50/70 transition">
+            <h3 className="font-semibold text-gray-800">100-Level Quiz Engine</h3>
+            <p className="text-sm text-gray-600 mt-1">
+              {levelsPassed > 0
+                ? `${levelsPassed}/100 levels passed — keep climbing or take today's Daily Quiz!`
+                : "Start Level 1 or take today's Daily Quiz to earn XP, Eco Coins, and badges!"}
+            </p>
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -91,7 +112,7 @@ function NavigationSection() {
 }
 
 // Dashboard Layout
-function DashboardContent({ user, onStatsChange }) {
+function DashboardContent({ user, onStatsChange, nextChallenge, topRecommendation, levelsPassed }) {
   return (
     <div className="max-w-6xl mx-auto px-6 py-6 space-y-6">
       {/* Hero Banner */}
@@ -155,7 +176,11 @@ function DashboardContent({ user, onStatsChange }) {
         {/* Right Column */}
         <div className="lg:col-span-1 space-y-6">
           <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)', boxShadow: '0 8px 24px rgba(22,163,74,0.06)' }}>
-            <QuickStart />
+            <QuickStart
+              nextChallenge={nextChallenge}
+              topRecommendation={topRecommendation}
+              levelsPassed={levelsPassed}
+            />
           </div>
           <div className="rounded-3xl p-6" style={{ background: '#fff', border: '1px solid rgba(0,0,0,0.06)' }}>
             <h2 className="font-bold text-xl mb-3">Learn Preview</h2>
@@ -179,6 +204,9 @@ export default function UserDashboard() {
     badges: 0,
     streak: 0,
   }));
+  const [nextChallenge, setNextChallenge] = useState(null);
+  const [topRecommendation, setTopRecommendation] = useState(null);
+  const [levelsPassed, setLevelsPassed] = useState(0);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -205,18 +233,42 @@ export default function UserDashboard() {
         }));
         localStorage.setItem("currentUser", JSON.stringify(account));
         localStorage.setItem("userName", account.name);
-        return authFetch(`${API_URL}/gamification/summary`);
+        return Promise.all([
+          authFetch(`${API_URL}/gamification/summary`),
+          authFetch(`${API_URL}/challenges`),
+          authFetch(`${API_URL}/analytics/me`),
+        ]);
       })
-      .then(async (sumRes) => {
-        if (!sumRes || !sumRes.ok || cancelled) return;
-        const summary = await sumRes.json();
-        if (cancelled) return;
-        setUser((current) => ({
-          ...current,
-          ecoPoints: summary.xp ?? current.ecoPoints,
-          badges: summary.unlockedBadgesCount ?? current.badges,
-          streak: summary.streak ?? current.streak,
-        }));
+      .then(async (responses) => {
+        if (!responses || cancelled) return;
+        const [sumRes, chRes, anaRes] = responses;
+        if (sumRes?.ok) {
+          const summary = await sumRes.json();
+          if (!cancelled) {
+            setUser((current) => ({
+              ...current,
+              ecoPoints: summary.xp ?? current.ecoPoints,
+              badges: summary.unlockedBadgesCount ?? current.badges,
+              streak: summary.streak ?? current.streak,
+            }));
+            setLevelsPassed(summary.levelsPassed ?? 0);
+          }
+        }
+        if (chRes?.ok) {
+          const chData = await chRes.json();
+          if (!cancelled) {
+            const openChallenge = (chData.challenges || []).find(
+              (c) => !c.submission || c.submission.status === "rejected"
+            );
+            setNextChallenge(openChallenge || null);
+          }
+        }
+        if (anaRes?.ok) {
+          const anaData = await anaRes.json();
+          if (!cancelled) {
+            setTopRecommendation((anaData.revisionRecommendations || [])[0] || null);
+          }
+        }
       })
       .catch((error) => {
         console.error("Could not verify the signed-in dashboard user.", error);
@@ -241,7 +293,13 @@ export default function UserDashboard() {
         <AccountHeader user={user} />
         <NavigationSection />
         <main className="flex-1 overflow-x-hidden overflow-y-auto bg-transparent rounded-t-3xl -mt-4 pt-8" style={{ background: 'linear-gradient(135deg, rgba(16,185,129,0.02), rgba(6,182,212,0.02))' }}>
-          <DashboardContent user={user} onStatsChange={updateMissionStats} />
+          <DashboardContent
+            user={user}
+            onStatsChange={updateMissionStats}
+            nextChallenge={nextChallenge}
+            topRecommendation={topRecommendation}
+            levelsPassed={levelsPassed}
+          />
         </main>
       </div>
     </div>
