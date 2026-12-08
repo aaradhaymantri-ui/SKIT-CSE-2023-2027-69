@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 from functools import wraps
 from datetime import timezone
+from quiz_routes import quiz_bp
 import hashlib
 import hmac
 import os
@@ -78,6 +79,7 @@ def get_security_settings(environ=None):
 
 security_settings = get_security_settings()
 app = Flask(__name__)
+app.register_blueprint(quiz_bp)
 app.config["SECRET_KEY"] = security_settings["secret_key"]
 app.config["DEBUG"] = security_settings["debug"]
 app.config["COOKIE_SECURE"] = security_settings["cookie_secure"]

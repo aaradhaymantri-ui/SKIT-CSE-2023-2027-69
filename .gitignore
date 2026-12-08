@@ -1,14 +1,25 @@
-# Dependencies and build output
+# Dependencies
 node_modules/
-dist/
-build/
-__pycache__/
-*.pyc
 venv/
 .venv/
 
+# Build output
+dist/
+build/
+
+# Python
+__pycache__/
+*.pyc
+
 # Secrets and local data
 .env
+.env.local
 instance/
 *.db
 *.sqlite3
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
