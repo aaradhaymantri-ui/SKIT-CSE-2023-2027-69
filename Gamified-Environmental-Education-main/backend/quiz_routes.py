@@ -19,6 +19,57 @@ quiz_bp = Blueprint("quiz", __name__)
 
 POINTS_PER_CORRECT = 10
 
+CATEGORY_ECO_FACTS = {
+    "waste-management": [
+        "Composting kitchen scraps diverts up to 40% of household waste from methane-producing landfills.",
+        "Segregating wet and dry waste at home doubles the recovery rate of clean paper, glass, and metals.",
+    ],
+    "climate-change": [
+        "Switching short trips under 2 km from a car to walking or cycling cuts per-trip tailpipe emissions to zero.",
+        "Preventing food waste reduces landfill methane, a greenhouse gas over 25 times stronger than CO2 over 100 years.",
+    ],
+    "water-conservation": [
+        "Turning off the tap while brushing saves roughly 6 to 8 liters of clean water per minute.",
+        "Low-flow faucet aerators reduce tap water flow by 30% to 50% without lowering perceived water pressure.",
+    ],
+    "energy-saving": [
+        "LED bulbs use up to 80% less electricity and last several times longer than traditional incandescent bulbs.",
+        "Setting air conditioners to 24°C instead of 18°C can cut cooling electricity consumption by over 30%.",
+    ],
+    "air-quality": [
+        "Urban tree canopies trap fine dust particles on leaves and cool streets by shading asphalt surfaces.",
+        "Switching off vehicle engines at red lights longer than 30 seconds cuts idle fuel burn and local NOx emissions.",
+    ],
+    "biodiversity": [
+        "More than 75% of flowering plants and many food crops depend on bees and other animal pollinators.",
+        "Native trees support far more local birds and beneficial insects while needing less water than exotic species.",
+    ],
+    "sustainable-lifestyle": [
+        "A single sturdy cloth shopping bag can replace hundreds of single-use plastic bags over its lifetime.",
+        "Buying seasonal local produce reduces cold-storage and long-distance freight emissions.",
+    ],
+    "pollution-control": [
+        "Used household batteries contain heavy metals and must go to e-waste collection points rather than regular bins.",
+        "Microplastics are plastic fragments smaller than 5 mm that can pass through waterways into aquatic food chains.",
+    ],
+    "green-mobility": [
+        "A single full city bus can take 30 to 40 solo cars off the road, slashing per-passenger fuel use and congestion.",
+        "Trip chaining—combining errands into one route—avoids repeated cold-start fuel consumption.",
+    ],
+    "circular-economy": [
+        "Recycling aluminum cans uses around 95% less energy than refining new aluminum from raw bauxite ore.",
+        "Repairing electronics extends device life and cuts toxic e-waste and rare-metal mining demand.",
+    ],
+    "daily-quiz": [
+        "Consistent small daily eco habits—like carrying a cloth bag and saving standby power—compound into huge yearly savings.",
+        "Solar panels can generate clean electricity for 25+ years with minimal maintenance.",
+    ],
+    "general": [
+        "Solar panels can generate clean electricity for 25+ years with minimal maintenance.",
+        "Recycling aluminum saves up to 95% of energy compared to producing new metal from ore.",
+    ],
+}
+
 
 def _ensure_level_one_unlocked(user_id):
     """Ensure Level 1 is unlocked by default for a user if levels are seeded."""
@@ -134,14 +185,31 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
         coins_earned=coins_earned,
     )
     db.session.add(attempt)
+    db.session.flush()
     if session is not None:
         session.answers_json = json.dumps(answers)
         session.status = "completed"
 
-    award_xp_and_coins(user, xp_earned, coins_earned)
+    tx_source = "daily_quiz" if is_daily else "quiz"
+    tx_desc = (
+        "Completed Daily Eco Quiz"
+        if is_daily
+        else (f"Level {level.level_number}: {level.title}" if level else f"Completed {category} quiz")
+    )
+    award_xp_and_coins(
+        user,
+        xp_earned,
+        coins_earned,
+        source_type=tx_source,
+        source_id=attempt.id,
+        description=tx_desc,
+    )
     db.session.flush()
     new_badges = evaluate_and_award_badges(user, attempt=attempt)
     db.session.commit()
+
+    facts = CATEGORY_ECO_FACTS.get(category) or CATEGORY_ECO_FACTS["general"]
+    eco_fact = facts[attempt.id % len(facts)]
 
     breakdown = [
         {
@@ -170,6 +238,8 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
         "streak": calculate_user_streak(user.id),
         "unlockedNextLevel": unlocked_next_level,
         "newBadges": new_badges,
+        "ecoFact": eco_fact,
+        "ecoFacts": facts,
         "breakdown": breakdown,
     }
 

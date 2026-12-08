@@ -7,7 +7,7 @@ from sqlalchemy import and_, desc, func
 from sqlalchemy.orm import joinedload
 
 from auth_helpers import require_authenticated_user
-from gamification_models import Badge, Challenge, ChallengeSubmission, UserBadge
+from gamification_models import Badge, Challenge, ChallengeSubmission, RewardTransaction, UserBadge
 from gamification_service import (
     award_xp_and_coins,
     calculate_user_streak,
@@ -53,6 +53,14 @@ def gamification_summary():
         for badge in Badge.query.order_by(Badge.id).all()
     ]
 
+    recent_transactions = [
+        tx.to_dict()
+        for tx in RewardTransaction.query.filter_by(user_id=user.id)
+        .order_by(RewardTransaction.created_at.desc(), RewardTransaction.id.desc())
+        .limit(10)
+        .all()
+    ]
+
     return jsonify({
         "xp": user.xp or 0,
         "ecoCoins": user.eco_coins or 0,
@@ -61,6 +69,27 @@ def gamification_summary():
         "challengesApproved": challenges_approved,
         "unlockedBadgesCount": len(awarded_map),
         "badges": badges,
+        "recentTransactions": recent_transactions,
+    })
+
+
+@gamification_bp.get("/gamification/transactions")
+@require_authenticated_user
+def list_transactions():
+    try:
+        limit = max(1, min(int(request.args.get("limit", 25)), 100))
+    except ValueError:
+        limit = 25
+    rows = (
+        RewardTransaction.query.filter_by(user_id=g.current_user.id)
+        .order_by(RewardTransaction.created_at.desc(), RewardTransaction.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return jsonify({
+        "xp": g.current_user.xp or 0,
+        "ecoCoins": g.current_user.eco_coins or 0,
+        "transactions": [tx.to_dict() for tx in rows],
     })
 
 
@@ -323,7 +352,15 @@ def admin_review_challenge(submission_id):
         coin_rew = sub.challenge.coin_reward if sub.challenge else 20
         sub.xp_awarded = xp_rew
         sub.coins_awarded = coin_rew
-        award_xp_and_coins(sub.user, xp_rew, coin_rew)
+        ch_title = sub.challenge.title if sub.challenge else f"Challenge #{sub.challenge_id}"
+        award_xp_and_coins(
+            sub.user,
+            xp_rew,
+            coin_rew,
+            source_type="challenge",
+            source_id=sub.id,
+            description=f"Approved challenge: {ch_title}",
+        )
         db.session.flush()
         new_badges = evaluate_and_award_badges(sub.user)
     else:
