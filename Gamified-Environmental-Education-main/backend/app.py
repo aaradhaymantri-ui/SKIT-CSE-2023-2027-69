@@ -1,8 +1,6 @@
 # app.py
 from datetime import datetime, timedelta
-from functools import wraps
 from datetime import timezone
-from quiz_routes import quiz_bp
 import hashlib
 import hmac
 import os
@@ -15,14 +13,19 @@ from dotenv import load_dotenv
 # Load environment variables from .env file
 load_dotenv()
 
-from dotenv import load_dotenv
 from flask import Flask, g, request, jsonify
 from flask_cors import CORS
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 import jwt
+from auth_helpers import JWT_AUDIENCE, JWT_ISSUER, require_authenticated_user
 from models import db, AuthSession, Mission, MissionCompletion, User
-import requests
+import gamification_models  # noqa: F401
+import quiz_models  # noqa: F401
+from analytics_routes import analytics_bp
+from gamification_routes import gamification_bp
+from gamification_service import award_xp_and_coins, calculate_user_streak, evaluate_and_award_badges
+from quiz_routes import quiz_bp
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env.local"))
 
@@ -80,6 +83,8 @@ def get_security_settings(environ=None):
 security_settings = get_security_settings()
 app = Flask(__name__)
 app.register_blueprint(quiz_bp)
+app.register_blueprint(gamification_bp)
+app.register_blueprint(analytics_bp)
 app.config["SECRET_KEY"] = security_settings["secret_key"]
 app.config["DEBUG"] = security_settings["debug"]
 app.config["COOKIE_SECURE"] = security_settings["cookie_secure"]
@@ -337,6 +342,53 @@ def migrate_legacy_accounts():
         db.session.execute(text(
             f"ALTER TABLE {user_table} ADD COLUMN is_super_admin BOOLEAN NOT NULL DEFAULT 0"
         ))
+    if "xp" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN xp INTEGER NOT NULL DEFAULT 0"
+        ))
+    if "eco_coins" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN eco_coins INTEGER NOT NULL DEFAULT 0"
+        ))
+    if "recovery_question" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN recovery_question VARCHAR(200)"
+        ))
+    if "recovery_answer_hash" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN recovery_answer_hash VARCHAR(256)"
+        ))
+    if "backup_code_hash" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN backup_code_hash VARCHAR(256)"
+        ))
+
+    inspector = inspect(db.engine)
+    if inspector.has_table("quiz_questions"):
+        qq_cols = {c["name"] for c in inspector.get_columns("quiz_questions")}
+        for col_name, col_ddl in (
+            ("category_id", "INTEGER"),
+            ("level_id", "INTEGER"),
+            ("difficulty_weight", "INTEGER NOT NULL DEFAULT 10"),
+            ("explanation", "VARCHAR(400)"),
+        ):
+            if col_name not in qq_cols:
+                db.session.execute(text(f"ALTER TABLE quiz_questions ADD COLUMN {col_name} {col_ddl}"))
+
+    if inspector.has_table("quiz_attempts"):
+        qa_cols = {c["name"] for c in inspector.get_columns("quiz_attempts")}
+        for col_name, col_ddl in (
+            ("level_id", "INTEGER"),
+            ("session_id", "INTEGER"),
+            ("score_percentage", "INTEGER NOT NULL DEFAULT 0"),
+            ("passed", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("is_daily", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("xp_earned", "INTEGER NOT NULL DEFAULT 0"),
+            ("coins_earned", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col_name not in qa_cols:
+                db.session.execute(text(f"ALTER TABLE quiz_attempts ADD COLUMN {col_name} {col_ddl}"))
+
     db.session.commit()
     for user in User.query.all():
         if user.role not in ("user", "admin"):
@@ -362,37 +414,6 @@ LAT = 12.9716   # Bangalore
 LON = 77.5946
 
 # --- ROUTES ---
-
-def require_authenticated_user(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        scheme, separator, token = request.headers.get(
-            "Authorization", ""
-        ).partition(" ")
-        if scheme.lower() != "bearer" or not separator or not token:
-            return jsonify({"error": "Sign in to access this information"}), 401
-        try:
-            token_data = jwt.decode(
-                token,
-                app.config["SECRET_KEY"],
-                algorithms=["HS256"],
-                issuer=JWT_ISSUER,
-                audience=JWT_AUDIENCE,
-            )
-        except jwt.InvalidTokenError:
-            return jsonify({"error": "Session expired; please sign in again"}), 401
-
-        user_id = token_data.get("sub") if isinstance(token_data, dict) else None
-        if not isinstance(user_id, str) or not user_id.isdecimal():
-            return jsonify({"error": "Invalid session; please sign in again"}), 401
-        user = db.session.get(User, int(user_id))
-        if not user:
-            return jsonify({"error": "User not found"}), 401
-        if not user.is_active:
-            return jsonify({"error": "This account is inactive"}), 403
-        g.current_user = user
-        return view(*args, **kwargs)
-    return wrapped
 
 
 @app.route('/', methods=['GET'])
@@ -684,6 +705,77 @@ def logout():
     return clear_auth_cookies(response)
 
 
+@app.route("/auth/recovery/setup", methods=["POST"])
+@require_authenticated_user
+def setup_recovery():
+    data = request.get_json(silent=True) or {}
+    question = data.get("recoveryQuestion")
+    answer = data.get("recoveryAnswer")
+    if not isinstance(question, str) or not 5 <= len(question.strip()) <= 200:
+        return jsonify({"error": "Recovery question must be between 5 and 200 characters"}), 400
+    if not isinstance(answer, str) or not 2 <= len(answer.strip()) <= 120:
+        return jsonify({"error": "Recovery answer must be between 2 and 120 characters"}), 400
+
+    raw_code = f"ECO-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+    user = g.current_user
+    user.recovery_question = question.strip()
+    user.set_recovery_answer(answer)
+    user.set_backup_code(raw_code)
+    db.session.commit()
+    return jsonify({
+        "message": "Recovery question and backup code saved",
+        "recoveryQuestion": user.recovery_question,
+        "backupCode": raw_code,
+    }), 200
+
+
+@app.route("/auth/recovery/question", methods=["POST"])
+def get_recovery_question():
+    data = request.get_json(silent=True) or {}
+    email = data.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"error": "Email is required"}), 400
+    user = User.query.filter_by(email=email.strip().lower()).first()
+    if not user or not user.recovery_question:
+        return jsonify({"error": "No recovery question is configured for this email"}), 404
+    return jsonify({"recoveryQuestion": user.recovery_question}), 200
+
+
+@app.route("/auth/recovery/reset", methods=["POST"])
+def recover_password():
+    data = request.get_json(silent=True) or {}
+    email = data.get("email")
+    new_password = data.get("newPassword")
+    recovery_answer = data.get("recoveryAnswer")
+    backup_code = data.get("backupCode")
+
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"error": "Email is required"}), 400
+    if not isinstance(new_password, str) or not 8 <= len(new_password) <= 128:
+        return jsonify({"error": "Password must be between 8 and 128 characters"}), 400
+    if not recovery_answer and not backup_code:
+        return jsonify({"error": "Provide your recovery answer or backup code"}), 400
+
+    user = User.query.filter_by(email=email.strip().lower()).first()
+    if not user or not user.is_active:
+        return jsonify({"error": "Invalid recovery details"}), 401
+
+    verified_by_code = bool(backup_code and user.check_backup_code(backup_code))
+    verified_by_answer = bool(recovery_answer and user.check_recovery_answer(recovery_answer))
+    if not (verified_by_code or verified_by_answer):
+        return jsonify({"error": "Invalid recovery answer or backup code"}), 401
+
+    user.set_password(new_password)
+    if verified_by_code:
+        user.backup_code_hash = None
+    AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+        {"revoked_at": datetime.utcnow()},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    return jsonify({"message": "Password reset successful. Sign in with your new password."}), 200
+
+
 def mission_period_key(frequency, current_date=None):
     current_date = current_date or datetime.utcnow().date()
     if frequency == "daily":
@@ -694,26 +786,12 @@ def mission_period_key(frequency, current_date=None):
 
 def user_mission_stats(user):
     completions = MissionCompletion.query.filter_by(user_id=user.id).all()
-    completion_dates = sorted({
-        completion.completed_at.date()
-        for completion in completions
-    }, reverse=True)
-    today = datetime.utcnow().date()
-    if completion_dates and completion_dates[0] == today - timedelta(days=1):
-        today -= timedelta(days=1)
-    streak = 0
-    expected_day = today
-    for completed_day in completion_dates:
-        if completed_day == expected_day:
-            streak += 1
-            expected_day -= timedelta(days=1)
-        elif completed_day < expected_day:
-            break
-
+    mission_points = sum(completion.points_earned for completion in completions)
     return {
-        "points": sum(completion.points_earned for completion in completions),
+        "points": max(user.xp or 0, mission_points),
+        "ecoCoins": user.eco_coins or 0,
         "completedCount": len(completions),
-        "streak": streak
+        "streak": calculate_user_streak(user.id),
     }
 
 
@@ -775,7 +853,10 @@ def complete_mission(mission_id):
         points_earned=mission.points
     )
     db.session.add(completion)
+    award_xp_and_coins(user, mission.points, max(5, mission.points // 5))
     try:
+        db.session.flush()
+        new_badges = evaluate_and_award_badges(user)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -783,7 +864,8 @@ def complete_mission(mission_id):
 
     return jsonify({
         "message": "Mission completed",
-        "stats": user_mission_stats(user)
+        "stats": user_mission_stats(user),
+        "newBadges": new_badges,
     }), 201
 
 
