@@ -2,10 +2,12 @@ import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import { useAuth } from "../auth/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 
 function Landing() {
   const navigate = useNavigate();
   const { startDemo } = useAuth();
+  const { theme, toggleTheme } = useTheme();
 
   const handleDemoEnter = () => {
     startDemo();
@@ -15,6 +17,21 @@ function Landing() {
   return (
     <div className="landing">
       <AnimatedBackground />
+      <div className="fixed top-4 right-4 z-20">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label="Toggle dark mode"
+          className="rounded-full px-4 py-2 text-xs font-bold shadow-md transition hover:scale-105"
+          style={{
+            background: "var(--panel)",
+            color: "var(--text)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          {theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode"}
+        </button>
+      </div>
       <div className="landing-inner">
         <div className="landing-badge">Eco • Learn • Play</div>
         <h1 className="landing-title">

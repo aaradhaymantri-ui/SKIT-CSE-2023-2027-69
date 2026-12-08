@@ -6,7 +6,10 @@ import Signup from "./pages/Signup";
 import Dashboard from "./pages/Dashboard";
 import UserDashboard from "./pages/UserDashboard";
 import Profile from "./pages/Profile";
-import Quiz from "./pages/Quiz";
+import QuizPage from "./pages/QuizPage";
+import Challenges from "./pages/Challenges";
+import Leaderboard from "./pages/Leaderboard";
+import RecoverPassword from "./pages/RecoverPassword";
 import DragAndDrop from "./pages/games/DragAndDrop";
 import MemoryMatch from "./pages/games/MemoryMatch";
 import WordPuzzle from "./pages/games/WordPuzzle";
@@ -18,8 +21,16 @@ import Deck from "./pages/Deck";
 import Games from "./pages/GameLayout";
 import Landing from "./pages/Landing";
 import AdminPanel from "./pages/AdminPanel";
+import QuizHistory from "./pages/QuizHistory";
+import QuizAttemptDetail from "./pages/QuizAttemptDetail";
+import Badges from "./pages/Badges";
+import Reports from "./pages/Reports";
+import NotFound from "./pages/NotFound";
+import ServerError from "./pages/ServerError";
+import ErrorBoundary from "./components/ErrorBoundary";
 import FloatingChatbot from "./components/FloatingChatbot";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { ThemeProvider } from "./context/ThemeContext";
 
 function ConditionalChatbot() {
   const location = useLocation();
@@ -55,33 +66,47 @@ function ProtectedRoute({ children, adminOnly = false }) {
 
 function App() {
   return (
-    <AuthProvider>
-      <Router>
-        <div className="relative">
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/signup" element={<Signup />} />
-            <Route path="/signin" element={<Signin />} />
-            <Route path="/livedashboard" element={<Dashboard />} />
-            <Route path="/dashboard" element={<ProtectedRoute><UserDashboard /></ProtectedRoute>} />
-            <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-            <Route path="/quiz" element={<Quiz />} />
-            <Route path="/draganddrop" element={<DragAndDrop />} />
-            <Route path="/memorymatch" element={<MemoryMatch />} />
-            <Route path="/wordpuzzle" element={<WordPuzzle />} />
-            <Route path="/ecocatcher" element={<EcoCatcher />} />
-            <Route path="/ecobubble" element={<EcoBubble />} />
-            <Route path="/ecopopper" element={<EcoPopper />} />
-            <Route path="/learntopics" element={<FlashCardPage />} />
-            <Route path="/deck/:topic" element={<Deck />} />
-            <Route path="/games" element={<Games />} />
-            <Route path="/admin/login" element={<Navigate to="/signin" replace />} />
-            <Route path="/admin" element={<ProtectedRoute adminOnly><AdminPanel /></ProtectedRoute>} />
-          </Routes>
-          <ConditionalChatbot />
-        </div>
-      </Router>
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <Router>
+          <ErrorBoundary>
+            <div className="relative">
+              <Routes>
+                <Route path="/" element={<Landing />} />
+                <Route path="/signup" element={<Signup />} />
+                <Route path="/signin" element={<Signin />} />
+                <Route path="/livedashboard" element={<Dashboard />} />
+                <Route path="/dashboard" element={<ProtectedRoute><UserDashboard /></ProtectedRoute>} />
+                <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+                <Route path="/quiz" element={<ProtectedRoute><QuizPage /></ProtectedRoute>} />
+                <Route path="/quiz/history" element={<ProtectedRoute><QuizHistory /></ProtectedRoute>} />
+                <Route path="/quiz/attempts/:attemptId" element={<ProtectedRoute><QuizAttemptDetail /></ProtectedRoute>} />
+                <Route path="/badges" element={<ProtectedRoute><Badges /></ProtectedRoute>} />
+                <Route path="/challenges" element={<ProtectedRoute><Challenges /></ProtectedRoute>} />
+                <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
+                <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
+                <Route path="/recover" element={<RecoverPassword />} />
+                <Route path="/draganddrop" element={<DragAndDrop />} />
+                <Route path="/memorymatch" element={<MemoryMatch />} />
+                <Route path="/wordpuzzle" element={<WordPuzzle />} />
+                <Route path="/ecocatcher" element={<EcoCatcher />} />
+                <Route path="/ecobubble" element={<EcoBubble />} />
+                <Route path="/ecopopper" element={<EcoPopper />} />
+                <Route path="/learntopics" element={<FlashCardPage />} />
+                <Route path="/deck/:topic" element={<Deck />} />
+                <Route path="/games" element={<Games />} />
+                <Route path="/admin/login" element={<Navigate to="/signin" replace />} />
+                <Route path="/admin" element={<ProtectedRoute adminOnly><AdminPanel /></ProtectedRoute>} />
+                <Route path="/404" element={<NotFound />} />
+                <Route path="/500" element={<ServerError />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+              <ConditionalChatbot />
+            </div>
+          </ErrorBoundary>
+        </Router>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 
