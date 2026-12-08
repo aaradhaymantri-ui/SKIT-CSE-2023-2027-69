@@ -68,7 +68,7 @@ class Mission(db.Model):
     points = db.Column(db.Integer, nullable=False)
     class_name = db.Column(db.String(50), nullable=False, index=True)
     school = db.Column(db.String(100), nullable=True, index=True)
-    created_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.now())
     active = db.Column(db.Boolean, nullable=False, default=True)
 
@@ -86,7 +86,7 @@ class Mission(db.Model):
 class MissionCompletion(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     mission_id = db.Column(db.Integer, db.ForeignKey("mission.id"), nullable=False)
-    user_id = db.Column("student_id", db.Integer, db.ForeignKey("user.id"), nullable=False)
+    user_id = db.Column("student_id", db.Integer, db.ForeignKey("users.id"), nullable=False)
     period_key = db.Column(db.String(10), nullable=False)
     reflection = db.Column(db.String(500), nullable=False)
     points_earned = db.Column(db.Integer, nullable=False)
@@ -100,7 +100,7 @@ class MissionCompletion(db.Model):
 
 class AuthSession(db.Model):
     id = db.Column(db.String(64), primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
     refresh_token_hash = db.Column(db.String(64), nullable=False, unique=True)
     csrf_token_hash = db.Column(db.String(64), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=db.func.now())
