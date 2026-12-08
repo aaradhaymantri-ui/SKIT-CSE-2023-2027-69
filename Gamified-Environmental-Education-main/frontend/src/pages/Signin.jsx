@@ -57,6 +57,10 @@ const Signin = () => {
         <button type="submit">Sign In</button>
 
         <p className="link-text">
+          <Link to="/recover">Forgot password? Recover account</Link>
+        </p>
+
+        <p className="link-text">
           Don't have an account? <Link to="/signup">Sign Up</Link>
         </p>
       </form>

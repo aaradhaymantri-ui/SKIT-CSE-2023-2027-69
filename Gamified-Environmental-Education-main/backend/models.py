@@ -5,6 +5,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 # 1. Initialize the database
 db = SQLAlchemy()
 
+
 # 2. Define the User Model
 class User(db.Model):
     # Explicit table name avoids collision with PostgreSQL's reserved 'user' keyword in Supabase
@@ -22,12 +23,36 @@ class User(db.Model):
     role = db.Column(db.String(20), nullable=False, default="user")
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     is_super_admin = db.Column(db.Boolean, nullable=False, default=False)
+    xp = db.Column(db.Integer, nullable=False, default=0)
+    eco_coins = db.Column(db.Integer, nullable=False, default=0)
+    recovery_question = db.Column(db.String(200), nullable=True)
+    recovery_answer_hash = db.Column(db.String(256), nullable=True)
+    backup_code_hash = db.Column(db.String(256), nullable=True)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
 
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
+
+    def set_recovery_answer(self, answer):
+        normalized = " ".join(answer.strip().lower().split())
+        self.recovery_answer_hash = generate_password_hash(normalized)
+
+    def check_recovery_answer(self, answer):
+        if not self.recovery_answer_hash or not isinstance(answer, str):
+            return False
+        normalized = " ".join(answer.strip().lower().split())
+        return check_password_hash(self.recovery_answer_hash, normalized)
+
+    def set_backup_code(self, code):
+        normalized = code.strip().upper()
+        self.backup_code_hash = generate_password_hash(normalized)
+
+    def check_backup_code(self, code):
+        if not self.backup_code_hash or not isinstance(code, str):
+            return False
+        return check_password_hash(self.backup_code_hash, code.strip().upper())
 
     def auto_username(self):
         if self.username and self.username.strip():
@@ -57,6 +82,9 @@ class User(db.Model):
             "role": "admin" if self.role == "admin" else "user",
             "is_active": self.is_active,
             "is_super_admin": self.is_super_admin,
+            "xp": self.xp or 0,
+            "eco_coins": self.eco_coins or 0,
+            "has_recovery": bool(self.recovery_question and self.recovery_answer_hash),
         }
 
 
