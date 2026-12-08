@@ -85,6 +85,29 @@ class ChallengeSubmission(db.Model):
     reviewer = db.relationship("User", foreign_keys=[reviewed_by])
 
 
+class EcoFactTip(db.Model):
+    __tablename__ = "eco_facts_tips"
+
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(10), nullable=False, default="fact", index=True)  # 'fact' | 'tip'
+    category = db.Column(db.String(60), nullable=False, default="general", index=True)
+    title = db.Column(db.String(140), nullable=False)
+    content = db.Column(db.String(500), nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.now())
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "category": self.category,
+            "title": self.title,
+            "content": self.content,
+            "active": self.active,
+            "createdAt": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
 class RewardTransaction(db.Model):
     __tablename__ = "reward_transactions"
 
