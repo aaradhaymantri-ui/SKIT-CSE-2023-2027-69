@@ -6,7 +6,7 @@ import CanvasAnalyticsCharts from "../components/CanvasAnalyticsCharts";
 import { API_URL, authFetch } from "../auth/api";
 import { fetchQuizHistory } from "../quizApi";
 
-const emptySummary = { xp: 0, ecoCoins: 0, streak: 0, levelsPassed: 0, unlockedBadgesCount: 0, badges: [] };
+const emptySummary = { xp: 0, ecoCoins: 0, streak: 0, levelsPassed: 0, unlockedBadgesCount: 0, badges: [], recentTransactions: [] };
 
 export default function Profile() {
   const navigate = useNavigate();
@@ -14,6 +14,7 @@ export default function Profile() {
   const [summary, setSummary] = useState(emptySummary);
   const [analytics, setAnalytics] = useState({ topics: [], weakTopics: [] });
   const [attempts, setAttempts] = useState([]);
+  const [analytics, setAnalytics] = useState({ topics: [], weakTopics: [], revisionRecommendations: [] });
   const [recoveryQuestion, setRecoveryQuestion] = useState("");
   const [recoveryAnswer, setRecoveryAnswer] = useState("");
   const [backupCode, setBackupCode] = useState("");
@@ -82,9 +83,8 @@ export default function Profile() {
   const downloadReport = async (format) => {
     try {
       const res = await authFetch(`${API_URL}/analytics/export?format=${format}`);
-      const text = await res.text();
       if (!res.ok) throw new Error("Unable to export report.");
-      const blob = new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" });
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -139,9 +139,11 @@ export default function Profile() {
                       <p style={{ color: "var(--muted)" }}>{profile.email} · {profile.phone || "No phone"}</p>
                     </div>
                   </div>
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => downloadReport("csv")} className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white">Export CSV</button>
-                    <button type="button" onClick={() => downloadReport("json")} className="rounded-xl bg-slate-700 px-4 py-2 text-xs font-semibold text-white">Export JSON</button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => downloadReport("csv")} className="rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white">Export CSV</button>
+                    <button type="button" onClick={() => downloadReport("xlsx")} className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white">Export Excel</button>
+                    <button type="button" onClick={() => downloadReport("pdf")} className="rounded-xl bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white">Export PDF</button>
+                    <button type="button" onClick={() => downloadReport("json")} className="rounded-xl bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white">Export JSON</button>
                   </div>
                 </div>
 
@@ -189,6 +191,65 @@ export default function Profile() {
                             <td className="py-2 pr-4">{t.attempts}</td>
                             <td className="py-2 pr-4">{t.accuracy}% {t.accuracy < 70 ? "⚠️ Focus" : ""}</td>
                             <td className="py-2 pr-4">{t.bestScore}%</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {analytics.revisionRecommendations?.length > 0 && (
+                  <div className="mt-6 space-y-3">
+                    <h3 className="text-base font-bold text-amber-900">Revision Recommendations</h3>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {analytics.revisionRecommendations.map((rec) => (
+                        <div key={rec.category} className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-amber-950">{rec.categoryName} ({rec.accuracy}%)</strong>
+                            <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${rec.priority === "high" ? "bg-rose-100 text-rose-800" : "bg-amber-200 text-amber-900"}`}>
+                              {rec.priority} priority
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs text-stone-700">{rec.recommendedAction}</p>
+                          <div className="mt-2.5 flex flex-wrap gap-2 text-xs font-semibold">
+                            <Link to="/learntopics" className="rounded-lg bg-white px-2.5 py-1 text-emerald-800 shadow-sm">
+                              📚 Flashcards: {rec.flashcardTopic}
+                            </Link>
+                            <Link to="/quiz" className="rounded-lg bg-emerald-700 px-2.5 py-1 text-white">
+                              🧠 {rec.nextLevelNumber ? `Practice Level ${rec.nextLevelNumber}` : "Practice Quiz"}
+                            </Link>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+                <h2 className="text-xl font-bold">Recent XP &amp; Eco Coin Transactions</h2>
+                {(!summary.recentTransactions || summary.recentTransactions.length === 0) ? (
+                  <p className="mt-2 text-sm text-stone-600">Complete quizzes, missions, or challenges to build your reward ledger.</p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="min-w-full text-left text-sm">
+                      <thead className="border-b border-stone-200 text-stone-600">
+                        <tr>
+                          <th className="py-2 pr-4">Activity</th>
+                          <th className="py-2 pr-4">Type</th>
+                          <th className="py-2 pr-4">XP</th>
+                          <th className="py-2 pr-4">Eco Coins</th>
+                          <th className="py-2 pr-4">Balance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.recentTransactions.map((tx) => (
+                          <tr key={tx.id} className="border-b border-stone-100">
+                            <td className="py-2 pr-4 font-medium">{tx.description}</td>
+                            <td className="py-2 pr-4 capitalize">{tx.sourceType.replace("_", " ")}</td>
+                            <td className="py-2 pr-4 text-emerald-700 font-semibold">+{tx.xpDelta}</td>
+                            <td className="py-2 pr-4 text-amber-700 font-semibold">+{tx.coinDelta}</td>
+                            <td className="py-2 pr-4 text-xs text-stone-600">{tx.balanceXp} XP · {tx.balanceCoins} 🪙</td>
                           </tr>
                         ))}
                       </tbody>

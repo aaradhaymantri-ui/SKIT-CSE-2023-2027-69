@@ -196,6 +196,13 @@ export default function QuizPage() {
               </div>
             )}
 
+            {(result.ecoFact || result.ecoFacts?.length > 0) && (
+              <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50 p-4">
+                <p className="text-sm font-bold text-teal-900">🌍 Eco-Fact Takeaway</p>
+                <p className="mt-1 text-sm text-teal-800">{result.ecoFact || result.ecoFacts[0]}</p>
+              </div>
+            )}
+
             <div className="mt-6 space-y-3">
               <h2 className="text-lg font-bold">Answer Review</h2>
               {result.breakdown?.map((item, idx) => (

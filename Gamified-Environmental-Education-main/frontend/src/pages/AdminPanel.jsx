@@ -84,9 +84,8 @@ export default function AdminPanel() {
   const exportReport = async (format) => {
     try {
       const res = await authFetch(`${API_URL}/analytics/export?format=${format}`);
-      const text = await res.text();
       if (!res.ok) throw new Error("Unable to export report.");
-      const blob = new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" });
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -119,8 +118,10 @@ export default function AdminPanel() {
               <p className="mt-1 text-sm text-amber-300">Top-level administrator</p>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => exportReport("csv")} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white">Export CSV</button>
+            <button onClick={() => exportReport("xlsx")} className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white">Export Excel</button>
+            <button onClick={() => exportReport("pdf")} className="rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold text-white">Export PDF</button>
             <button onClick={() => exportReport("json")} className="rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold text-white">Export JSON</button>
             <button onClick={signOut} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white">Sign out</button>
           </div>

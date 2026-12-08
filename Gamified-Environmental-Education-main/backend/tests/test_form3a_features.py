@@ -2,11 +2,12 @@ import os
 import io
 import tempfile
 import unittest
+import zipfile
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 from app import app, create_access_token, db
-from gamification_models import ChallengeSubmission, UserBadge
+from gamification_models import ChallengeSubmission, RewardTransaction, UserBadge
 from models import AuthSession, User
 from quiz_models import AnswerOption, Level, QuizQuestion, UserLevelProgress
 from seed_quiz import seed_all
@@ -65,8 +66,8 @@ class Form3AFeatureTests(unittest.TestCase):
         self.assertEqual(self.seed_summary["categories"], 10)
         self.assertEqual(self.seed_summary["levels"], 100)
         self.assertGreaterEqual(self.seed_summary["questions_total"], 1000)
-        self.assertEqual(self.seed_summary["badges"], 20)
-        self.assertEqual(self.seed_summary["challenges"], 20)
+        self.assertGreaterEqual(self.seed_summary["badges"], 30)
+        self.assertGreaterEqual(self.seed_summary["challenges"], 50)
         with app.app_context():
             sample_q = QuizQuestion.query.first()
             self.assertEqual(AnswerOption.query.filter_by(question_id=sample_q.id).count(), 4)
@@ -191,7 +192,23 @@ class Form3AFeatureTests(unittest.TestCase):
         self.assertEqual(body["unlockedNextLevel"], 2)
         self.assertGreater(body["xpEarned"], 0)
         self.assertGreater(body["coinsEarned"], 0)
+        self.assertTrue(body.get("ecoFact"))
+        self.assertTrue(len(body.get("ecoFacts", [])) >= 1)
         self.assertTrue(any(b["code"] == "B01" for b in body["newBadges"]))
+
+        # Weak topic from failed attempt triggers revision recommendations in /analytics/me
+        # First attempt got 0/10 and second got 10/10 => 50% accuracy (< 70%)
+        ana_me = self.client.get("/analytics/me", headers=headers)
+        self.assertEqual(ana_me.status_code, 200)
+        ana_body = ana_me.get_json()
+        self.assertTrue(len(ana_body["weakTopics"]) >= 1)
+        self.assertTrue(len(ana_body["revisionRecommendations"]) >= 1)
+        self.assertIn("flashcardTopic", ana_body["revisionRecommendations"][0])
+
+        # Reward transaction ledger records quiz XP and coins
+        tx_res = self.client.get("/gamification/transactions", headers=headers)
+        self.assertEqual(tx_res.status_code, 200)
+        self.assertTrue(len(tx_res.get_json()["transactions"]) >= 1)
 
         with app.app_context():
             lv2 = Level.query.filter_by(level_number=2).one()
@@ -256,13 +273,16 @@ class Form3AFeatureTests(unittest.TestCase):
         )
         self.assertEqual(denied.status_code, 403)
 
-        # Admin approves once; second approve rejected (409)
+        # Admin approves once; second approve rejected (409); awards B21 Action Starter & logs transaction
         approve_1 = self.client.patch(
             f"/admin/challenges/{sub_id}",
             headers=a_headers,
             json={"action": "approve", "feedback": "Great habit!"},
         )
         self.assertEqual(approve_1.status_code, 200)
+        self.assertTrue(any(b["code"] == "B21" for b in approve_1.get_json()["newBadges"]))
+        with app.app_context():
+            self.assertEqual(RewardTransaction.query.filter_by(user_id=self.s1_id, source_type="challenge").count(), 1)
         approve_2 = self.client.patch(
             f"/admin/challenges/{sub_id}",
             headers=a_headers,
@@ -275,7 +295,7 @@ class Form3AFeatureTests(unittest.TestCase):
         self.assertEqual(lb.status_code, 200)
         self.assertEqual(lb.get_json()["entries"][0]["id"], self.s1_id)
 
-        # Analytics & export
+        # Analytics & export (CSV, Excel, PDF, JSON)
         self.assertEqual(self.client.get("/analytics/admin", headers=s_headers).status_code, 403)
         admin_ana = self.client.get("/analytics/admin", headers=a_headers)
         self.assertEqual(admin_ana.status_code, 200)
@@ -286,9 +306,22 @@ class Form3AFeatureTests(unittest.TestCase):
         self.assertIn("text/csv", csv_res.content_type)
         self.assertIn("Category Slug", csv_res.get_data(as_text=True))
 
+        xlsx_res = self.client.get("/analytics/export?format=xlsx", headers=s_headers)
+        self.assertEqual(xlsx_res.status_code, 200)
+        self.assertIn("spreadsheetml.sheet", xlsx_res.content_type)
+        with zipfile.ZipFile(io.BytesIO(xlsx_res.data)) as zf:
+            self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+
+        pdf_res = self.client.get("/analytics/export?format=pdf", headers=a_headers)
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertIn("application/pdf", pdf_res.content_type)
+        self.assertTrue(pdf_res.data.startswith(b"%PDF-1.4"))
+        self.assertIn(b"%%EOF", pdf_res.data)
+
         json_res = self.client.get("/analytics/export?format=json", headers=a_headers)
         self.assertEqual(json_res.status_code, 200)
         self.assertEqual(json_res.get_json()["scope"], "platform")
+        self.assertIn("revisionRecommendations", json_res.get_json())
 
 
 if __name__ == "__main__":
