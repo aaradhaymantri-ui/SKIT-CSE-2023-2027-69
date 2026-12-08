@@ -1,5 +1,5 @@
-"""Seed 10 categories, 100 levels, 1,100 questions, 32 badges, and 52 challenges."""
-from gamification_models import Badge, Challenge
+"""Seed 10 categories, 100 levels, 1,100 questions, 32 badges, 52 challenges, and facts/tips."""
+from gamification_models import Badge, Challenge, EcoFactTip
 from models import db
 from quiz_models import AnswerOption, Category, Level, QuizQuestion
 
@@ -203,6 +203,17 @@ CHALLENGES = [
     ("C52", "Textbook Exchange", "Pass on or borrow used textbooks/notes instead of buying brand-new copies.", "circular-economy", 65, 25),
 ]
 
+FACTS_AND_TIPS = [
+    ("fact", "waste-management", "Composting Impact", "Composting organic kitchen scraps can divert up to 30% of household waste away from methane-emitting landfills."),
+    ("fact", "climate-change", "Cycling Carbon Savings", "Replacing a single 5 km car commute with cycling saves roughly 1 kg of CO2 emissions per trip."),
+    ("fact", "water-conservation", "Dripping Tap Loss", "Fixing a dripping tap that leaks once per second can save over 10,000 liters of freshwater a year."),
+    ("fact", "energy-saving", "LED Efficiency", "LED bulbs use up to 80% less electricity and last up to 25 times longer than traditional incandescent bulbs."),
+    ("tip", "energy-saving", "Unplug Chargers", "Switch off power strips overnight to eliminate phantom standby power draw from chargers and monitors."),
+    ("tip", "water-conservation", "Bucket Car Wash", "Use a bucket instead of an open hose when washing vehicles or balconies to save hundreds of liters of water."),
+    ("tip", "sustainable-lifestyle", "Carry Reusable Bag", "Keep a foldable cloth bag in your backpack so you never need single-use plastic bags at checkout."),
+    ("tip", "waste-management", "Segregate Wet & Dry", "Maintain separate wet and dry waste bins at home so recyclables stay clean and compostables stay pure."),
+]
+
 SCENARIO_CONTEXTS = [
     ("At home", "in a daily household routine"),
     ("On campus", "during a school or college eco-drive"),
@@ -314,6 +325,13 @@ def seed_all():
                 category_slug=cat_slug, xp_reward=xp_rew, coin_reward=coin_rew, active=True,
             ))
 
+    existing_facts_tips = {(item.kind, item.category, item.title) for item in EcoFactTip.query.all()}
+    for kind, cat_slug, title, content in FACTS_AND_TIPS:
+        if (kind, cat_slug, title) not in existing_facts_tips:
+            db.session.add(EcoFactTip(
+                kind=kind, category=cat_slug, title=title, content=content, active=True,
+            ))
+
     db.session.commit()
     return {
         "categories": Category.query.count(),
@@ -322,6 +340,7 @@ def seed_all():
         "questions_total": QuizQuestion.query.count(),
         "badges": Badge.query.count(),
         "challenges": Challenge.query.count(),
+        "facts_tips": EcoFactTip.query.count(),
     }
 
 

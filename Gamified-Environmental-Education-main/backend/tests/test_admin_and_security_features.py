@@ -1,0 +1,318 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+
+from PIL import Image
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
+from app import app, create_access_token, db
+from gamification_models import Badge, Challenge, EcoFactTip, UserBadge
+from models import User
+from quiz_models import AnswerOption, Category, Level, QuizQuestion, UserLevelProgress
+from seed_quiz import seed_all
+
+
+class AdminAndSecurityFeatureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        app.config["CHALLENGE_UPLOAD_DIR"] = cls._tmpdir.name
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpdir.cleanup()
+
+    def setUp(self):
+        app.config.update(TESTING=True)
+        with app.app_context():
+            db.drop_all()
+            db.create_all()
+            self.admin = self._make_user("admin@eco.test", "admin", "admin", xp=500, coins=100, is_super_admin=True)
+            self.alice = self._make_user("alice@eco.test", "alice", "user", xp=200, coins=40, is_active=True)
+            self.bob = self._make_user("bob@eco.test", "bob", "user", xp=50, coins=10, is_active=False)
+            db.session.commit()
+            self.admin_id = self.admin.id
+            self.alice_id = self.alice.id
+            self.bob_id = self.bob.id
+            seed_all()
+        self.client = app.test_client()
+
+    def tearDown(self):
+        with app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    @staticmethod
+    def _make_user(email, username, role, xp=0, coins=0, is_active=True, is_super_admin=False):
+        u = User(
+            name=username.title(),
+            username=username,
+            email=email,
+            role=role,
+            xp=xp,
+            eco_coins=coins,
+            is_active=is_active,
+            is_super_admin=is_super_admin,
+        )
+        u.set_password("correct horse battery staple")
+        db.session.add(u)
+        db.session.flush()
+        return u
+
+    @staticmethod
+    def _auth(user_id):
+        with app.app_context():
+            return {"Authorization": f"Bearer {create_access_token(db.session.get(User, user_id))}"}
+
+    @staticmethod
+    def _make_image_bytes(fmt="PNG"):
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color="teal").save(buf, format=fmt)
+        buf.seek(0)
+        return buf
+
+    def test_pillow_evidence_validation_rejects_fake_and_mismatched_images(self):
+        s_headers = self._auth(self.alice_id)
+        challenges = self.client.get("/challenges", headers=s_headers).get_json()["challenges"]
+        ch_id = challenges[0]["id"]
+
+        # Fake PNG bytes rejected
+        fake_res = self.client.post(
+            f"/challenges/{ch_id}/submit",
+            headers=s_headers,
+            data={
+                "reflection": "Attempted upload with fake image header.",
+                "evidence": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake-image"), "fake.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(fake_res.status_code, 400)
+
+        # JPEG payload claiming .png extension rejected
+        mismatch_res = self.client.post(
+            f"/challenges/{ch_id}/submit",
+            headers=s_headers,
+            data={
+                "reflection": "Attempted upload with mismatched format.",
+                "evidence": (self._make_image_bytes("JPEG"), "wrong.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(mismatch_res.status_code, 400)
+
+        # Real PNG accepted
+        valid_res = self.client.post(
+            f"/challenges/{ch_id}/submit",
+            headers=s_headers,
+            data={
+                "reflection": "Completed challenge with valid photo evidence.",
+                "evidence": (self._make_image_bytes("PNG"), "valid.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(valid_res.status_code, 201)
+
+    def test_admin_user_search_filter_and_sort(self):
+        a_headers = self._auth(self.admin_id)
+
+        res_search = self.client.get("/admin/users?search=ali", headers=a_headers)
+        self.assertEqual(res_search.status_code, 200)
+        self.assertEqual([u["email"] for u in res_search.get_json()["users"]], ["alice@eco.test"])
+
+        res_inactive = self.client.get("/admin/users?status=inactive", headers=a_headers)
+        self.assertEqual([u["email"] for u in res_inactive.get_json()["users"]], ["bob@eco.test"])
+
+        res_role_sort = self.client.get("/admin/users?role=user&sort=xp&order=desc", headers=a_headers)
+        self.assertEqual(
+            [u["email"] for u in res_role_sort.get_json()["users"]],
+            ["alice@eco.test", "bob@eco.test"],
+        )
+
+    def test_admin_content_management_requires_admin_and_supports_crud(self):
+        u_headers = self._auth(self.alice_id)
+        a_headers = self._auth(self.admin_id)
+
+        for path in (
+            "/admin/categories",
+            "/admin/levels",
+            "/admin/questions",
+            "/admin/badges",
+            "/admin/challenge-definitions",
+            "/admin/facts-tips",
+        ):
+            self.assertEqual(self.client.get(path, headers=u_headers).status_code, 403)
+
+        # Category CRUD
+        cat_res = self.client.post(
+            "/admin/categories",
+            headers=a_headers,
+            json={"slug": "ocean-care", "name": "Ocean Care", "description": "Marine protection", "icon": "🌊"},
+        )
+        self.assertEqual(cat_res.status_code, 201)
+        cat_id = cat_res.get_json()["category"]["id"]
+
+        # Level CRUD
+        lvl_res = self.client.post(
+            "/admin/levels",
+            headers=a_headers,
+            json={"categoryId": cat_id, "levelNumber": 101, "title": "Ocean Basics"},
+        )
+        self.assertEqual(lvl_res.status_code, 201)
+        lvl_id = lvl_res.get_json()["level"]["id"]
+
+        # Question CRUD + AnswerOption sync
+        q_res = self.client.post(
+            "/admin/questions",
+            headers=a_headers,
+            json={
+                "category": "ocean-care",
+                "levelId": lvl_id,
+                "question": "Which action protects coral reefs?",
+                "optionA": "Reef-safe sunscreen",
+                "optionB": "Dumping plastics",
+                "optionC": "Anchor dragging",
+                "optionD": "Oil spills",
+                "correctOption": "a",
+                "explanation": "Chemical sunscreens bleach coral.",
+            },
+        )
+        self.assertEqual(q_res.status_code, 201)
+        q_id = q_res.get_json()["question"]["id"]
+
+        patch_q = self.client.patch(
+            f"/admin/questions/{q_id}",
+            headers=a_headers,
+            json={"correctOption": "b", "optionB": "Reducing plastic runoff"},
+        )
+        self.assertEqual(patch_q.status_code, 200)
+        with app.app_context():
+            opts = {o.option_key: o for o in AnswerOption.query.filter_by(question_id=q_id).all()}
+            self.assertTrue(opts["b"].is_correct)
+            self.assertFalse(opts["a"].is_correct)
+
+        # Badge CRUD
+        badge_res = self.client.post(
+            "/admin/badges",
+            headers=a_headers,
+            json={"code": "B99", "name": "Ocean Ally", "description": "Protect oceans", "threshold": 50},
+        )
+        self.assertEqual(badge_res.status_code, 201)
+        badge_id = badge_res.get_json()["badge"]["id"]
+
+        # Challenge definition CRUD
+        ch_res = self.client.post(
+            "/admin/challenge-definitions",
+            headers=a_headers,
+            json={"code": "C99", "title": "Beach Cleanup", "description": "Collect 1 kg of litter", "categorySlug": "ocean-care"},
+        )
+        self.assertEqual(ch_res.status_code, 201)
+        ch_id = ch_res.get_json()["challenge"]["id"]
+
+        # Fact & Tip CRUD
+        ft_res = self.client.post(
+            "/admin/facts-tips",
+            headers=a_headers,
+            json={"kind": "tip", "category": "ocean-care", "title": "Skip Microbeads", "content": "Avoid personal care products with plastic microbeads."},
+        )
+        self.assertEqual(ft_res.status_code, 201)
+        ft_id = ft_res.get_json()["item"]["id"]
+        pub_tips = self.client.get("/facts-tips?kind=tip&category=ocean-care")
+        self.assertEqual(pub_tips.status_code, 200)
+        self.assertEqual(len(pub_tips.get_json()["items"]), 1)
+
+        # Clean deletes
+        self.assertEqual(self.client.delete(f"/admin/facts-tips/{ft_id}", headers=a_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/admin/challenge-definitions/{ch_id}", headers=a_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/admin/badges/{badge_id}", headers=a_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/admin/questions/{q_id}", headers=a_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/admin/levels/{lvl_id}", headers=a_headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"/admin/categories/{cat_id}", headers=a_headers).status_code, 200)
+
+    def test_frequently_incorrect_questions_reported_in_admin_analytics(self):
+        u_headers = self._auth(self.alice_id)
+        a_headers = self._auth(self.admin_id)
+
+        with app.app_context():
+            q = QuizQuestion.query.first()
+            q_id = q.id
+            wrong_opt = "b" if q.correct_option == "a" else "a"
+
+        sub = self.client.post(
+            "/quiz/submit",
+            headers=u_headers,
+            json={"answers": {str(q_id): wrong_opt}, "category": "waste-management"},
+        )
+        self.assertEqual(sub.status_code, 200)
+
+        ana = self.client.get("/analytics/admin", headers=a_headers)
+        self.assertEqual(ana.status_code, 200)
+        freq = ana.get_json()["frequentlyIncorrectQuestions"]
+        self.assertTrue(any(item["questionId"] == q_id and item["incorrectCount"] == 1 for item in freq))
+
+    def test_progress_import_and_encrypted_backup_export_restore(self):
+        a_headers = self._auth(self.admin_id)
+        u_headers = self._auth(self.alice_id)
+
+        self.assertEqual(self.client.post("/admin/backup/export", headers=u_headers).status_code, 403)
+        self.assertEqual(self.client.post("/admin/progress/import", headers=u_headers, json={"records": []}).status_code, 403)
+
+        # CSV progress import updates Alice
+        csv_payload = "email,xp,eco_coins,passed_levels,badge_codes\nalice@eco.test,450,90,1;2,B01;B02\n"
+        imp_res = self.client.post(
+            "/admin/progress/import",
+            headers=a_headers,
+            json={"csv": csv_payload, "mode": "merge"},
+        )
+        self.assertEqual(imp_res.status_code, 200)
+        imp_data = imp_res.get_json()
+        self.assertEqual(imp_data["updatedUsers"], 1)
+        self.assertEqual(imp_data["levelsImported"], 2)
+        self.assertEqual(imp_data["badgesAwarded"], 2)
+
+        # Encrypted backup export
+        exp_res = self.client.post(
+            "/admin/backup/export",
+            headers=a_headers,
+            json={"passphrase": "strong-backup-passphrase"},
+        )
+        self.assertEqual(exp_res.status_code, 200)
+        envelope = exp_res.get_json()
+        self.assertEqual(envelope["format"], "ecoquest-encrypted-backup-v1")
+        self.assertNotIn("alice@eco.test", json.dumps(envelope))
+
+        # Wrong passphrase rejected
+        bad_restore = self.client.post(
+            "/admin/backup/restore",
+            headers=a_headers,
+            json={"backup": envelope, "passphrase": "wrong-passphrase"},
+        )
+        self.assertEqual(bad_restore.status_code, 400)
+
+        # Reset Alice's XP/badges and restore from encrypted backup
+        with app.app_context():
+            alice = db.session.get(User, self.alice_id)
+            alice.xp = 0
+            alice.eco_coins = 0
+            UserBadge.query.filter_by(user_id=self.alice_id).delete()
+            UserLevelProgress.query.filter_by(user_id=self.alice_id).delete()
+            db.session.commit()
+
+        ok_restore = self.client.post(
+            "/admin/backup/restore",
+            headers=a_headers,
+            json={"backup": envelope, "passphrase": "strong-backup-passphrase", "mode": "overwrite"},
+        )
+        self.assertEqual(ok_restore.status_code, 200)
+        with app.app_context():
+            alice = db.session.get(User, self.alice_id)
+            self.assertEqual(alice.xp, 450)
+            self.assertEqual(alice.eco_coins, 90)
+            self.assertEqual(UserBadge.query.filter_by(user_id=self.alice_id).count(), 2)
+            self.assertEqual(UserLevelProgress.query.filter_by(user_id=self.alice_id, passed=True).count(), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

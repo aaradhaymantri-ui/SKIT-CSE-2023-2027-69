@@ -7,13 +7,22 @@ from flask import Blueprint, g, jsonify, request
 from sqlalchemy.orm import joinedload
 
 from auth_helpers import require_authenticated_user
+from gamification_models import EcoFactTip
 from gamification_service import (
     award_xp_and_coins,
     calculate_user_streak,
     evaluate_and_award_badges,
 )
 from models import db
-from quiz_models import Category, Level, QuizAttempt, QuizQuestion, QuizSession, UserLevelProgress
+from quiz_models import (
+    Category,
+    Level,
+    QuizAttempt,
+    QuizQuestion,
+    QuizQuestionResult,
+    QuizSession,
+    UserLevelProgress,
+)
 
 quiz_bp = Blueprint("quiz", __name__)
 
@@ -87,6 +96,13 @@ ECO_FACTS = {
 
 
 def _get_eco_fact(category):
+    db_fact = (
+        EcoFactTip.query.filter_by(kind="fact", category=category, active=True)
+        .order_by(EcoFactTip.id.desc())
+        .first()
+    )
+    if db_fact:
+        return db_fact.content
     return ECO_FACTS.get(
         category,
         "Every eco-friendly habit — from sorting waste to saving power — helps protect ecosystems and lower emissions.",
@@ -223,6 +239,15 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
     )
     db.session.add(attempt)
     db.session.flush()
+    for q in questions:
+        chosen = answers.get(str(q.id))
+        is_right = isinstance(chosen, str) and chosen.strip().lower() == q.correct_option
+        db.session.add(QuizQuestionResult(
+            attempt_id=attempt.id,
+            question_id=q.id,
+            user_id=user.id,
+            is_correct=is_right,
+        ))
     if session is not None:
         session.answers_json = json.dumps(answers)
         session.status = "completed"
@@ -247,25 +272,18 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
 
     breakdown = _build_breakdown(questions, answers)
     facts = CATEGORY_ECO_FACTS.get(category) or CATEGORY_ECO_FACTS["general"]
-    eco_fact = facts[attempt.id % len(facts)]
-
-    breakdown = [
-        {
-            "questionId": q.id,
-            "question": q.question,
-            "selected": answers.get(str(q.id)),
-            "correctOption": q.correct_option,
-            "isCorrect": isinstance(answers.get(str(q.id)), str)
-            and answers.get(str(q.id)).strip().lower() == q.correct_option,
-            "explanation": q.explanation or "",
-        }
-        for q in questions
-    ]
+    db_fact = (
+        EcoFactTip.query.filter_by(kind="fact", category=category, active=True)
+        .order_by(EcoFactTip.id.desc())
+        .first()
+    )
+    eco_fact = db_fact.content if db_fact else facts[attempt.id % len(facts)]
 
     return {
         "attemptId": attempt.id,
         "category": category,
-        "ecoFact": _get_eco_fact(category),
+        "ecoFact": eco_fact,
+        "ecoFacts": facts,
         "correct": correct,
         "total": total,
         "points": attempt.points_earned,
@@ -278,8 +296,6 @@ def _score_and_complete(user, questions, answers, category, level=None, is_daily
         "streak": calculate_user_streak(user.id),
         "unlockedNextLevel": unlocked_next_level,
         "newBadges": new_badges,
-        "ecoFact": eco_fact,
-        "ecoFacts": facts,
         "breakdown": breakdown,
     }
 
