@@ -95,7 +95,7 @@ function QuickStart({ nextChallenge, topRecommendation, levelsPassed }) {
 // Navigation Section
 function NavigationSection() {
   return (
-    <nav className="px-4 py-4 rounded-t-3xl mt-4 shadow-lg" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)' }}>
+    <nav className="px-4 py-4 rounded-t-3xl mt-4 shadow-lg" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)' }}>
       <div className="max-w-6xl mx-auto">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 sm:gap-6">
@@ -131,14 +131,14 @@ function DashboardContent({
   return (
     <div className="max-w-6xl mx-auto px-6 py-6 space-y-6">
       {/* Hero Banner */}
-      <section className="rounded-3xl p-6 sm:p-8" style={{ background: 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(6,182,212,0.18))', border: '1px solid rgba(0,0,0,0.06)' }}>
+      <section className="rounded-3xl p-6 sm:p-8" style={{ background: 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(6,182,212,0.18))', border: '1px solid var(--border-subtle)' }}>
         <div className="flex flex-col lg:flex-row items-center lg:items-start gap-6">
           <div className="flex-1 text-center lg:text-left">
             <h1 className="text-2xl sm:text-3xl font-extrabold" style={{ color: 'var(--text)' }}>Welcome back, {user.name}! 🌿</h1>
             <p className="mt-2" style={{ color: 'var(--muted)' }}>Keep your streak alive and earn Eco-Points with quick daily actions and games.</p>
             <div className="mt-4 flex flex-wrap gap-3 justify-center lg:justify-start">
               <Link to="/games" className="btn rounded-full px-6 py-2" style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: '#fff' }}>Play Games</Link>
-              <Link to="/learntopics" className="btn rounded-full px-6 py-2" style={{ background: 'rgba(255,255,255,0.95)', border: '1px solid rgba(0,0,0,0.06)', color: 'var(--text)' }}>Learn Topics</Link>
+              <Link to="/learntopics" className="btn rounded-full px-6 py-2" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)', color: 'var(--text)' }}>Learn Topics</Link>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3 w-full lg:w-auto">
@@ -159,7 +159,7 @@ function DashboardContent({
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
-          <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)', boxShadow: '0 8px 24px rgba(22,163,74,0.06)' }}>
+          <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)', boxShadow: '0 8px 24px rgba(22,163,74,0.06)' }}>
             <DashboardCards user={user} />
           </div>
 
@@ -180,15 +180,15 @@ function DashboardContent({
               <Link to="/games" className="text-sm" style={{ color: 'var(--primary)' }}>View all →</Link>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Link to="/draganddrop" className="rounded-2xl p-4" style={{ background: 'rgba(22,163,74,0.06)', border: '1px solid rgba(0,0,0,0.06)' }}>
+              <Link to="/draganddrop" className="rounded-2xl p-4" style={{ background: 'rgba(22,163,74,0.08)', border: '1px solid var(--border-subtle)' }}>
                 <div className="text-lg font-semibold">Recycle Sort</div>
                 <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>Drag items into the right bin.</p>
               </Link>
-              <Link to="/memorymatch" className="rounded-2xl p-4" style={{ background: 'rgba(6,182,212,0.08)', border: '1px solid rgba(0,0,0,0.06)' }}>
+              <Link to="/memorymatch" className="rounded-2xl p-4" style={{ background: 'rgba(6,182,212,0.08)', border: '1px solid var(--border-subtle)' }}>
                 <div className="text-lg font-semibold">Eco Memory</div>
                 <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>Match eco pairs to win.</p>
               </Link>
-              <Link to="/wordpuzzle" className="rounded-2xl p-4" style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(0,0,0,0.06)' }}>
+              <Link to="/wordpuzzle" className="rounded-2xl p-4" style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid var(--border-subtle)' }}>
                 <div className="text-lg font-semibold">Green Words</div>
                 <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>Unscramble sustainability terms.</p>
               </Link>
@@ -198,7 +198,7 @@ function DashboardContent({
 
         {/* Right Column */}
         <div className="lg:col-span-1 space-y-6">
-          <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid rgba(0,0,0,0.06)', boxShadow: '0 8px 24px rgba(22,163,74,0.06)' }}>
+          <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)', boxShadow: '0 8px 24px rgba(22,163,74,0.06)' }}>
             <QuickStart
               nextChallenge={nextChallenge}
               topRecommendation={topRecommendation}
@@ -208,10 +208,10 @@ function DashboardContent({
           <div className="rounded-3xl p-6" style={{ background: 'var(--panel)', border: '1px solid var(--border-subtle)' }}>
             <h2 className="font-bold text-xl mb-3">Learn Preview</h2>
             <div className="grid grid-cols-2 gap-3">
-              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'rgba(0,0,0,0.03)' }}>🌍 Climate</Link>
-              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'rgba(0,0,0,0.03)' }}>♻️ Recycling</Link>
-              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'rgba(0,0,0,0.03)' }}>💧 Water</Link>
-              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'rgba(0,0,0,0.03)' }}>🔆 Solar</Link>
+              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>🌍 Climate</Link>
+              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>♻️ Recycling</Link>
+              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>💧 Water</Link>
+              <Link to="/learntopics" className="rounded-xl p-3 text-center" style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>🔆 Solar</Link>
             </div>
           </div>
         </div>

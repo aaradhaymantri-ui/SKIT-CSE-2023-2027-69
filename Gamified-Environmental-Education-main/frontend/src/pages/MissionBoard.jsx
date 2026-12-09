@@ -76,7 +76,7 @@ export default function MissionBoard({ onStatsChange }) {
   }
 
   return (
-    <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid rgba(0,0,0,0.06)" }}>
+    <section className="rounded-3xl p-6 sm:p-8" style={{ background: "var(--panel)", border: "1px solid var(--border-subtle)" }}>
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div>
           <p className="text-sm font-semibold uppercase tracking-wider" style={{ color: "var(--primary)" }}>Learn it, do it</p>
@@ -107,17 +107,17 @@ export default function MissionBoard({ onStatsChange }) {
 
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         {missions.map((mission) => (
-          <article key={mission.id} className="rounded-2xl p-5" style={{ border: "1px solid rgba(0,0,0,0.08)", background: mission.completed ? "rgba(22,163,74,0.05)" : "#fff" }}>
+          <article key={mission.id} className="rounded-2xl p-5" style={{ border: "1px solid var(--border-subtle)", background: mission.completed ? "rgba(22,163,74,0.10)" : "var(--surface-subtle)" }}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--primary)" }}>{mission.frequency} mission</span>
                 <h3 className="mt-1 text-lg font-bold">{mission.title}</h3>
               </div>
-              <span className="shrink-0 rounded-full px-3 py-1 text-sm font-semibold" style={{ background: "rgba(245,158,11,0.14)", color: "#92400e" }}>+{mission.points} EP</span>
+              <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">+{mission.points} EP</span>
             </div>
             <p className="mt-3 text-sm" style={{ color: "var(--muted)" }}>{mission.description}</p>
             {mission.completed ? (
-              <div className="mt-4 rounded-xl p-3 text-sm" style={{ background: "rgba(22,163,74,0.1)", color: "#166534" }}>
+              <div className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
                 Completed for this {mission.frequency === "daily" ? "day" : "week"} ✓
                 {mission.reflection && <p className="mt-1 text-xs">Your reflection: {mission.reflection}</p>}
               </div>
