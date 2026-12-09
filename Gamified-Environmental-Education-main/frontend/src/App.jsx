@@ -1,5 +1,5 @@
-import React from "react";
-import { BrowserRouter as Router, Routes, Route, useLocation, Navigate } from "react-router-dom";
+import React, { useEffect } from "react";
+import { BrowserRouter as Router, Routes, Route, useLocation, useNavigate, Navigate } from "react-router-dom";
 
 import Signin from "./pages/Signin";
 import Signup from "./pages/Signup";
@@ -31,6 +31,27 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import FloatingChatbot from "./components/FloatingChatbot";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
+
+function SupabaseAuthRedirectHandler() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (location.pathname !== "/") return;
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+    const searchParams = new URLSearchParams(location.search);
+    const hasAuthRedirect =
+      hashParams.has("access_token") ||
+      hashParams.has("error_description") ||
+      hashParams.has("error") ||
+      searchParams.has("code");
+    if (hasAuthRedirect) {
+      navigate(`/signup${location.search}${location.hash}`, { replace: true });
+    }
+  }, [location, navigate]);
+
+  return null;
+}
 
 function ConditionalChatbot() {
   const location = useLocation();
@@ -69,6 +90,7 @@ function App() {
     <ThemeProvider>
       <AuthProvider>
         <Router>
+          <SupabaseAuthRedirectHandler />
           <ErrorBoundary>
             <div className="relative">
               <Routes>

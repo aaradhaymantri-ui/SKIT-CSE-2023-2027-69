@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import "../styles/Signup.css";
 import { Link } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
@@ -6,6 +6,9 @@ import { API_URL } from "../auth/api";
 import { getSupabaseClient } from "../auth/supabase";
 
 const PENDING_SIGNUP_KEY = "ecoquest-pending-signup";
+const VERIFIED_TOKEN_HANDOFF_KEY = "ecoquest-verified-signup-token";
+const VERIFICATION_CHANNEL = "ecoquest-signup-verification";
+const HANDOFF_TTL_MS = 5 * 60 * 1000;
 const phonePattern = /^\+91[6-9]\d{9}$/;
 const emailPattern = new RegExp(
   "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
@@ -16,7 +19,11 @@ function getEmailSendErrorMessage(error) {
   if (/failed to fetch|network error/i.test(error?.message || "")) {
     return "Could not reach the configured Supabase project to send your verification email. Check VITE_SUPABASE_URL in the repository-root .env.local and make sure that project is active.";
   }
-  if (error?.status === 429 || /rate limit/i.test(error?.message || "")) {
+  if (
+    error?.status === 429 ||
+    error?.code === "over_email_send_rate_limit" ||
+    /rate limit/i.test(error?.message || "")
+  ) {
     return "Supabase's email limit has been reached. Wait before requesting another verification email.";
   }
   if (
@@ -28,6 +35,69 @@ function getEmailSendErrorMessage(error) {
   return error?.message || "Unable to send the verification email. Please try again.";
 }
 
+function getUrlAuthError() {
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const searchParams = new URLSearchParams(window.location.search);
+  return (
+    hashParams.get("error_description") ||
+    searchParams.get("error_description") ||
+    hashParams.get("error") ||
+    searchParams.get("error") ||
+    ""
+  );
+}
+
+function clearAuthParamsFromUrl() {
+  if (window.location.hash || window.location.search) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+}
+
+function publishVerificationHandoff(email, accessToken) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const payload = {
+    email: normalizedEmail,
+    accessToken,
+    expiresAt: Date.now() + HANDOFF_TTL_MS,
+  };
+  try {
+    localStorage.setItem(VERIFIED_TOKEN_HANDOFF_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+  if (typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel(VERIFICATION_CHANNEL);
+    channel.postMessage({
+      type: "ecoquest-email-verified",
+      email: normalizedEmail,
+      accessToken,
+    });
+    channel.close();
+  }
+}
+
+function consumeVerificationHandoff(expectedEmail) {
+  try {
+    const raw = localStorage.getItem(VERIFIED_TOKEN_HANDOFF_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw);
+    if (!parsed?.expiresAt || parsed.expiresAt <= Date.now()) {
+      localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+      return "";
+    }
+    if (
+      parsed.accessToken &&
+      parsed.email?.trim().toLowerCase() === expectedEmail.trim().toLowerCase()
+    ) {
+      localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+      return parsed.accessToken;
+    }
+  } catch {
+    localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+  }
+  return "";
+}
+
 const Signup = () => {
   const [step, setStep] = useState("details");
   const [message, setMessage] = useState("");
@@ -36,6 +106,7 @@ const Signup = () => {
   const [phoneWarning, setPhoneWarning] = useState("");
   const [emailWarning, setEmailWarning] = useState("");
   const [verifiedAccessToken, setVerifiedAccessToken] = useState("");
+  const [verificationMethod, setVerificationMethod] = useState("signup");
   const [isBusy, setIsBusy] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
@@ -44,59 +115,97 @@ const Signup = () => {
     password: "",
     confirmPassword: "",
   });
+  const formDataRef = useRef(formData);
+  const stepRef = useRef(step);
+  const creatingAccountRef = useRef(false);
 
-  const createAccount = useCallback(async (accessToken, payload = formData) => {
-    const response = await fetch(`${API_URL}/signup`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        ...payload,
-        email: payload.email.trim().toLowerCase(),
-        phone: payload.phone.trim(),
-      }),
-    });
+  formDataRef.current = formData;
+  stepRef.current = step;
 
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "Unable to create your account.");
+  const createAccount = useCallback(async (accessToken, payload = formDataRef.current) => {
+    if (creatingAccountRef.current) return;
+    creatingAccountRef.current = true;
+    try {
+      const response = await fetch(`${API_URL}/signup`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          email: payload.email.trim().toLowerCase(),
+          phone: payload.phone.trim(),
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to create your account.");
+      }
+
+      sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+      localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+      setStep("done");
+      setMessage(result.message || "Signup successful.");
+    } finally {
+      creatingAccountRef.current = false;
     }
+  }, []);
 
-    sessionStorage.removeItem(PENDING_SIGNUP_KEY);
-    setStep("done");
-    setMessage(result.message || "Signup successful.");
-  }, [formData]);
+  const persistPendingSignup = (method, data = formData) => {
+    setVerificationMethod(method);
+    sessionStorage.setItem(
+      PENDING_SIGNUP_KEY,
+      JSON.stringify({ ...data, verificationMethod: method })
+    );
+  };
 
   useEffect(() => {
     let active = true;
     const rawPending = sessionStorage.getItem(PENDING_SIGNUP_KEY);
-    if (!rawPending) return;
+    let pending = null;
 
-    let pending;
-    try {
-      pending = JSON.parse(rawPending);
-    } catch {
-      sessionStorage.removeItem(PENDING_SIGNUP_KEY);
-      return;
+    if (rawPending) {
+      try {
+        const parsed = JSON.parse(rawPending);
+        if (parsed?.email && parsed?.password) {
+          pending = {
+            name: parsed.name || "",
+            phone: parsed.phone || "",
+            email: parsed.email,
+            password: parsed.password,
+            confirmPassword: parsed.confirmPassword || parsed.password,
+          };
+          setFormData(pending);
+          setVerificationMethod(parsed.verificationMethod === "otp" ? "otp" : "signup");
+          setStep("verify");
+        }
+      } catch {
+        sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+      }
     }
 
-    if (!pending?.email || !pending?.password) return;
-    setFormData(pending);
-    setStep("verify");
+    const urlError = getUrlAuthError();
+    if (urlError) {
+      setError(urlError);
+      clearAuthParamsFromUrl();
+    }
 
     getSupabaseClient()
       .auth.getSession()
       .then(async ({ data }) => {
         if (!active) return;
         const session = data?.session;
-        if (
-          session?.access_token &&
-          session.user?.email_confirmed_at &&
-          session.user?.email?.toLowerCase() === pending.email.trim().toLowerCase()
-        ) {
+        if (!session?.access_token || !session.user?.email_confirmed_at) {
+          return;
+        }
+
+        clearAuthParamsFromUrl();
+        const sessionEmail = session.user.email?.trim().toLowerCase() || "";
+
+        if (pending && sessionEmail === pending.email.trim().toLowerCase()) {
           setIsBusy(true);
           try {
             setVerifiedAccessToken(session.access_token);
@@ -109,6 +218,16 @@ const Signup = () => {
           } finally {
             if (active) setIsBusy(false);
           }
+          return;
+        }
+
+        if (sessionEmail) {
+          publishVerificationHandoff(sessionEmail, session.access_token);
+          setStep("verified-elsewhere");
+          setError("");
+          setMessage(
+            `Your email (${sessionEmail}) is verified. Return to your original Sign Up tab to finish creating your account.`
+          );
         }
       })
       .catch(() => {
@@ -117,6 +236,63 @@ const Signup = () => {
 
     return () => {
       active = false;
+    };
+  }, [createAccount]);
+
+  useEffect(() => {
+    let active = true;
+
+    const completeFromCrossTab = async (verifiedEmail, accessToken) => {
+      if (!active || stepRef.current !== "verify" || !accessToken) return;
+      const currentPayload = formDataRef.current;
+      if (verifiedEmail.trim().toLowerCase() !== currentPayload.email.trim().toLowerCase()) {
+        return;
+      }
+
+      localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+      setVerifiedAccessToken(accessToken);
+      setError("");
+      setIsBusy(true);
+      try {
+        await createAccount(accessToken, currentPayload);
+      } catch (err) {
+        if (active) {
+          setStep("finish");
+          setError(err.message || "Unable to create your account.");
+        }
+      } finally {
+        if (active) setIsBusy(false);
+      }
+    };
+
+    const handleStorage = (event) => {
+      if (event.key !== VERIFIED_TOKEN_HANDOFF_KEY || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue);
+        if (parsed?.email && parsed?.accessToken) {
+          completeFromCrossTab(parsed.email, parsed.accessToken);
+        }
+      } catch {
+        // Ignore malformed storage values.
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+
+    let channel;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(VERIFICATION_CHANNEL);
+      channel.onmessage = (event) => {
+        if (event.data?.type === "ecoquest-email-verified") {
+          completeFromCrossTab(event.data.email || "", event.data.accessToken || "");
+        }
+      };
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorage);
+      if (channel) channel.close();
     };
   }, [createAccount]);
 
@@ -149,6 +325,22 @@ const Signup = () => {
     setFormData((current) => ({ ...current, [e.target.name]: e.target.value }));
   };
 
+  const sendOtpVerificationLink = async (supabase, normalizedEmail, redirectTo) => {
+    const { error: otpError } = await supabase.auth.signInWithOtp({
+      email: normalizedEmail,
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: redirectTo,
+      },
+    });
+    if (otpError) throw otpError;
+    persistPendingSignup("otp");
+    setStep("verify");
+    setMessage(
+      `A verification link was sent to ${normalizedEmail}. Open the link in your email, then click "I've Verified My Email" below.`
+    );
+  };
+
   const sendVerificationEmail = async () => {
     setMessage("");
     setError("");
@@ -159,7 +351,6 @@ const Signup = () => {
     const supabase = getSupabaseClient();
 
     try {
-      sessionStorage.setItem(PENDING_SIGNUP_KEY, JSON.stringify(formData));
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: normalizedEmail,
         password: formData.password,
@@ -172,38 +363,55 @@ const Signup = () => {
         },
       });
 
-      if (signUpError) {
-        if (/already registered/i.test(signUpError.message || "")) {
-          const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-            email: normalizedEmail,
-            password: formData.password,
-          });
-          if (!signInErr && signInData.session?.access_token && signInData.session.user?.email_confirmed_at) {
-            setVerifiedAccessToken(signInData.session.access_token);
-            await createAccount(signInData.session.access_token);
-            return;
-          }
+      const alreadyRegistered =
+        Boolean(signUpError && /already registered/i.test(signUpError.message || "")) ||
+        (!signUpError && Array.isArray(data?.user?.identities) && data.user.identities.length === 0);
+
+      if (signUpError && !alreadyRegistered) {
+        throw signUpError;
+      }
+
+      if (alreadyRegistered) {
+        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: formData.password,
+        });
+        if (!signInErr && signInData.session?.access_token && signInData.session.user?.email_confirmed_at) {
+          setVerifiedAccessToken(signInData.session.access_token);
+          await createAccount(signInData.session.access_token, formData);
+          return;
+        }
+
+        if (/email not confirmed/i.test(signInErr?.message || "")) {
           const { error: resendErr } = await supabase.auth.resend({
             type: "signup",
             email: normalizedEmail,
             options: { emailRedirectTo: redirectTo },
           });
           if (resendErr) throw resendErr;
+          persistPendingSignup("signup");
           setStep("verify");
-          setMessage(`A verification link was sent to ${normalizedEmail}. Open the link in your email, then click "I've Verified My Email" below.`);
+          setMessage(
+            `A verification link was sent to ${normalizedEmail}. Open the link in your email, then click "I've Verified My Email" below.`
+          );
           return;
         }
-        throw signUpError;
+
+        await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo);
+        return;
       }
 
       if (data.session?.access_token && data.session.user?.email_confirmed_at) {
         setVerifiedAccessToken(data.session.access_token);
-        await createAccount(data.session.access_token);
+        await createAccount(data.session.access_token, formData);
         return;
       }
 
+      persistPendingSignup("signup");
       setStep("verify");
-      setMessage(`A verification link was sent to ${normalizedEmail}. Click the link in your email, then click "I've Verified My Email" below.`);
+      setMessage(
+        `A verification link was sent to ${normalizedEmail}. Click the link in your email, then click "I've Verified My Email" below.`
+      );
     } catch (err) {
       console.error("Unable to send verification email:", err);
       setError(getEmailSendErrorMessage(err));
@@ -217,11 +425,19 @@ const Signup = () => {
     setError("");
     setIsBusy(true);
     const normalizedEmail = formData.email.trim().toLowerCase();
+    const redirectTo = `${window.location.origin}/signup`;
+    const supabase = getSupabaseClient();
     try {
-      const { error: resendError } = await getSupabaseClient().auth.resend({
+      if (verificationMethod === "otp") {
+        await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo);
+        setMessage(`Verification email resent to ${normalizedEmail}.`);
+        return;
+      }
+
+      const { error: resendError } = await supabase.auth.resend({
         type: "signup",
         email: normalizedEmail,
-        options: { emailRedirectTo: `${window.location.origin}/signup` },
+        options: { emailRedirectTo: redirectTo },
       });
       if (resendError) throw resendError;
       setMessage(`Verification email resent to ${normalizedEmail}.`);
@@ -241,10 +457,21 @@ const Signup = () => {
     const supabase = getSupabaseClient();
 
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      let session = sessionData?.session;
+      let accessToken = verifiedAccessToken || consumeVerificationHandoff(normalizedEmail);
 
-      if (!session?.access_token || !session.user?.email_confirmed_at) {
+      if (!accessToken) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const session = sessionData?.session;
+        if (
+          session?.access_token &&
+          session.user?.email_confirmed_at &&
+          session.user.email?.trim().toLowerCase() === normalizedEmail
+        ) {
+          accessToken = session.access_token;
+        }
+      }
+
+      if (!accessToken) {
         const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
           password: formData.password,
@@ -253,18 +480,25 @@ const Signup = () => {
           if (/email not confirmed/i.test(signInError.message || "")) {
             throw new Error("Your email is not verified yet. Open the verification link in your inbox first, then try again.");
           }
+          if (verificationMethod === "otp" || /invalid login credentials/i.test(signInError.message || "")) {
+            throw new Error(
+              "Your email verification has not been detected in this browser yet. Open the verification link in this browser, or resend the verification email."
+            );
+          }
           throw signInError;
         }
-        session = signInData.session;
+        if (signInData.session?.access_token && signInData.session.user?.email_confirmed_at) {
+          accessToken = signInData.session.access_token;
+        }
       }
 
-      if (!session?.access_token || !session.user?.email_confirmed_at) {
+      if (!accessToken) {
         throw new Error("Your email is not verified yet. Open the verification link in your inbox first, then try again.");
       }
 
-      setVerifiedAccessToken(session.access_token);
+      setVerifiedAccessToken(accessToken);
       setStep("finish");
-      await createAccount(session.access_token);
+      await createAccount(accessToken, formData);
     } catch (err) {
       console.error("Unable to verify email status:", err);
       setError(err.message || "Unable to confirm email verification. Please try again.");
@@ -307,7 +541,7 @@ const Signup = () => {
     if (step === "finish" && verifiedAccessToken) {
       setIsBusy(true);
       try {
-        await createAccount(verifiedAccessToken);
+        await createAccount(verifiedAccessToken, formData);
       } catch (err) {
         console.error("Unable to finish signup:", err);
         setError(err.message || "Unable to create your account. Please try again.");
@@ -317,11 +551,21 @@ const Signup = () => {
     }
   };
 
+  const resetToDetails = () => {
+    sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+    localStorage.removeItem(VERIFIED_TOKEN_HANDOFF_KEY);
+    setVerifiedAccessToken("");
+    setVerificationMethod("signup");
+    setError("");
+    setMessage("");
+    setStep("details");
+  };
+
   return (
     <div className="signup-container">
       <AnimatedBackground />
       <form className="signup-form" onSubmit={handleSubmit}>
-        <h2>{step === "verify" ? "Verify your email" : "Sign Up"}</h2>
+        <h2>{step === "verify" ? "Verify your email" : step === "verified-elsewhere" ? "Email verified" : "Sign Up"}</h2>
         {message && <p className="signup-feedback" role="status">{message}</p>}
         {error && <p className="signup-feedback signup-feedback-error" role="alert">{error}</p>}
 
@@ -353,17 +597,22 @@ const Signup = () => {
             <button
               type="button"
               className="signup-secondary-button"
-              onClick={() => {
-                sessionStorage.removeItem(PENDING_SIGNUP_KEY);
-                setError("");
-                setMessage("");
-                setStep("details");
-              }}
+              onClick={resetToDetails}
               disabled={isBusy}
             >
               Change signup details
             </button>
           </>
+        )}
+
+        {step === "verified-elsewhere" && (
+          <button
+            type="button"
+            className="signup-secondary-button"
+            onClick={resetToDetails}
+          >
+            Start a new sign up
+          </button>
         )}
 
         {step === "finish" && (
