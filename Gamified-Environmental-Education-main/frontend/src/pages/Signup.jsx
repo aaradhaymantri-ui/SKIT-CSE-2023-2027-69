@@ -1,30 +1,31 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import "../styles/Signup.css";
 import { Link } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import { API_URL } from "../auth/api";
 import { getSupabaseClient } from "../auth/supabase";
 
+const PENDING_SIGNUP_KEY = "ecoquest-pending-signup";
 const phonePattern = /^\+91[6-9]\d{9}$/;
 const emailPattern = new RegExp(
   "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
   "u"
 );
 
-function getOtpSendErrorMessage(error) {
+function getEmailSendErrorMessage(error) {
   if (/failed to fetch|network error/i.test(error?.message || "")) {
-    return "Could not reach the configured Supabase project to send your code. Check VITE_SUPABASE_URL in the repository-root .env.local and make sure that project is active.";
+    return "Could not reach the configured Supabase project to send your verification email. Check VITE_SUPABASE_URL in the repository-root .env.local and make sure that project is active.";
   }
   if (error?.status === 429 || /rate limit/i.test(error?.message || "")) {
-    return "Supabase's email limit has been reached. Wait before requesting another code.";
+    return "Supabase's email limit has been reached. Wait before requesting another verification email.";
   }
   if (
     error?.status >= 500 ||
     /error sending (confirmation|magic link) email/i.test(error?.message || "")
   ) {
-    return "Supabase could not send the confirmation email. In Supabase, turn off Custom SMTP to use the built-in sender, or correct the SMTP settings and use a sender address authorized by your email provider. If the email limit was reached, wait before retrying.";
+    return "Supabase could not send the verification email. In Supabase, turn off Custom SMTP to use the built-in sender, or correct the SMTP settings and use a sender address authorized by your email provider.";
   }
-  return error?.message || "Unable to send the verification code. Please try again.";
+  return error?.message || "Unable to send the verification email. Please try again.";
 }
 
 const Signup = () => {
@@ -34,7 +35,6 @@ const Signup = () => {
   const [nameWarning, setNameWarning] = useState("");
   const [phoneWarning, setPhoneWarning] = useState("");
   const [emailWarning, setEmailWarning] = useState("");
-  const [otp, setOtp] = useState("");
   const [verifiedAccessToken, setVerifiedAccessToken] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [formData, setFormData] = useState({
@@ -44,6 +44,81 @@ const Signup = () => {
     password: "",
     confirmPassword: "",
   });
+
+  const createAccount = useCallback(async (accessToken, payload = formData) => {
+    const response = await fetch(`${API_URL}/signup`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        ...payload,
+        email: payload.email.trim().toLowerCase(),
+        phone: payload.phone.trim(),
+      }),
+    });
+
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.error || "Unable to create your account.");
+    }
+
+    sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+    setStep("done");
+    setMessage(result.message || "Signup successful.");
+  }, [formData]);
+
+  useEffect(() => {
+    let active = true;
+    const rawPending = sessionStorage.getItem(PENDING_SIGNUP_KEY);
+    if (!rawPending) return;
+
+    let pending;
+    try {
+      pending = JSON.parse(rawPending);
+    } catch {
+      sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+      return;
+    }
+
+    if (!pending?.email || !pending?.password) return;
+    setFormData(pending);
+    setStep("verify");
+
+    getSupabaseClient()
+      .auth.getSession()
+      .then(async ({ data }) => {
+        if (!active) return;
+        const session = data?.session;
+        if (
+          session?.access_token &&
+          session.user?.email_confirmed_at &&
+          session.user?.email?.toLowerCase() === pending.email.trim().toLowerCase()
+        ) {
+          setIsBusy(true);
+          try {
+            setVerifiedAccessToken(session.access_token);
+            await createAccount(session.access_token, pending);
+          } catch (err) {
+            if (active) {
+              setStep("finish");
+              setError(err.message || "Unable to create your account.");
+            }
+          } finally {
+            if (active) setIsBusy(false);
+          }
+        }
+      })
+      .catch(() => {
+        // User can complete verification manually in the verify step.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [createAccount]);
 
   const handleChange = (e) => {
     if (e.target.name === "name") {
@@ -74,16 +149,22 @@ const Signup = () => {
     setFormData((current) => ({ ...current, [e.target.name]: e.target.value }));
   };
 
-  const sendOtp = async () => {
+  const sendVerificationEmail = async () => {
     setMessage("");
     setError("");
     setIsBusy(true);
 
+    const normalizedEmail = formData.email.trim().toLowerCase();
+    const redirectTo = `${window.location.origin}/signup`;
+    const supabase = getSupabaseClient();
+
     try {
-      const { error: otpError } = await getSupabaseClient().auth.signInWithOtp({
-        email: formData.email.trim().toLowerCase(),
+      sessionStorage.setItem(PENDING_SIGNUP_KEY, JSON.stringify(formData));
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password: formData.password,
         options: {
-          shouldCreateUser: true,
+          emailRedirectTo: redirectTo,
           data: {
             full_name: formData.name.trim(),
             phone: formData.phone.trim(),
@@ -91,40 +172,105 @@ const Signup = () => {
         },
       });
 
-      if (otpError) throw otpError;
-      setOtp("");
-      setStep("otp");
-      setMessage(`A 6-digit verification code was sent to ${formData.email}.`);
+      if (signUpError) {
+        if (/already registered/i.test(signUpError.message || "")) {
+          const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+            email: normalizedEmail,
+            password: formData.password,
+          });
+          if (!signInErr && signInData.session?.access_token && signInData.session.user?.email_confirmed_at) {
+            setVerifiedAccessToken(signInData.session.access_token);
+            await createAccount(signInData.session.access_token);
+            return;
+          }
+          const { error: resendErr } = await supabase.auth.resend({
+            type: "signup",
+            email: normalizedEmail,
+            options: { emailRedirectTo: redirectTo },
+          });
+          if (resendErr) throw resendErr;
+          setStep("verify");
+          setMessage(`A verification link was sent to ${normalizedEmail}. Open the link in your email, then click "I've Verified My Email" below.`);
+          return;
+        }
+        throw signUpError;
+      }
+
+      if (data.session?.access_token && data.session.user?.email_confirmed_at) {
+        setVerifiedAccessToken(data.session.access_token);
+        await createAccount(data.session.access_token);
+        return;
+      }
+
+      setStep("verify");
+      setMessage(`A verification link was sent to ${normalizedEmail}. Click the link in your email, then click "I've Verified My Email" below.`);
     } catch (err) {
-      console.error("Unable to send signup OTP:", err);
-      setError(getOtpSendErrorMessage(err));
+      console.error("Unable to send verification email:", err);
+      setError(getEmailSendErrorMessage(err));
     } finally {
       setIsBusy(false);
     }
   };
 
-  const createAccount = async (accessToken) => {
-    const response = await fetch(`${API_URL}/signup`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        ...formData,
-        email: formData.email.trim().toLowerCase(),
-        phone: formData.phone.trim(),
-      }),
-    });
-
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "Unable to create your account.");
+  const resendVerificationEmail = async () => {
+    setMessage("");
+    setError("");
+    setIsBusy(true);
+    const normalizedEmail = formData.email.trim().toLowerCase();
+    try {
+      const { error: resendError } = await getSupabaseClient().auth.resend({
+        type: "signup",
+        email: normalizedEmail,
+        options: { emailRedirectTo: `${window.location.origin}/signup` },
+      });
+      if (resendError) throw resendError;
+      setMessage(`Verification email resent to ${normalizedEmail}.`);
+    } catch (err) {
+      console.error("Unable to resend verification email:", err);
+      setError(getEmailSendErrorMessage(err));
+    } finally {
+      setIsBusy(false);
     }
+  };
 
-    setStep("done");
-    setMessage(result.message || "Signup successful.");
+  const confirmEmailVerified = async () => {
+    setMessage("");
+    setError("");
+    setIsBusy(true);
+    const normalizedEmail = formData.email.trim().toLowerCase();
+    const supabase = getSupabaseClient();
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      let session = sessionData?.session;
+
+      if (!session?.access_token || !session.user?.email_confirmed_at) {
+        const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: formData.password,
+        });
+        if (signInError) {
+          if (/email not confirmed/i.test(signInError.message || "")) {
+            throw new Error("Your email is not verified yet. Open the verification link in your inbox first, then try again.");
+          }
+          throw signInError;
+        }
+        session = signInData.session;
+      }
+
+      if (!session?.access_token || !session.user?.email_confirmed_at) {
+        throw new Error("Your email is not verified yet. Open the verification link in your inbox first, then try again.");
+      }
+
+      setVerifiedAccessToken(session.access_token);
+      setStep("finish");
+      await createAccount(session.access_token);
+    } catch (err) {
+      console.error("Unable to verify email status:", err);
+      setError(err.message || "Unable to confirm email verification. Please try again.");
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -149,38 +295,12 @@ const Signup = () => {
         return;
       }
 
-      await sendOtp();
+      await sendVerificationEmail();
       return;
     }
 
-    if (step === "otp") {
-      if (!/^\d{6}$/.test(otp)) {
-        setError("Enter the 6-digit verification code.");
-        return;
-      }
-
-      setIsBusy(true);
-      try {
-        const { data, error: otpError } = await getSupabaseClient().auth.verifyOtp({
-          email: formData.email.trim().toLowerCase(),
-          token: otp,
-          type: "email",
-        });
-
-        if (otpError) throw otpError;
-        if (!data.session?.access_token) {
-          throw new Error("The verification succeeded but no access token was returned.");
-        }
-
-        setVerifiedAccessToken(data.session.access_token);
-        setStep("finish");
-        await createAccount(data.session.access_token);
-      } catch (err) {
-        console.error("Unable to verify signup OTP:", err);
-        setError(err.message || "Unable to verify the code. Check it and try again.");
-      } finally {
-        setIsBusy(false);
-      }
+    if (step === "verify") {
+      await confirmEmailVerified();
       return;
     }
 
@@ -201,7 +321,7 @@ const Signup = () => {
     <div className="signup-container">
       <AnimatedBackground />
       <form className="signup-form" onSubmit={handleSubmit}>
-        <h2>{step === "otp" ? "Verify your email" : "Sign Up"}</h2>
+        <h2>{step === "verify" ? "Verify your email" : "Sign Up"}</h2>
         {message && <p className="signup-feedback" role="status">{message}</p>}
         {error && <p className="signup-feedback signup-feedback-error" role="alert">{error}</p>}
 
@@ -219,29 +339,30 @@ const Signup = () => {
             <input type="password" name="password" placeholder="Password (8–128 characters)" value={formData.password} onChange={handleChange} minLength="8" maxLength="128" required />
             <input type="password" name="confirmPassword" placeholder="Confirm Password" value={formData.confirmPassword} onChange={handleChange} required />
 
-            <button type="submit" disabled={isBusy}>{isBusy ? "Sending code…" : "Send verification code"}</button>
+            <button type="submit" disabled={isBusy}>{isBusy ? "Sending verification email…" : "Verify Email"}</button>
           </fieldset>
         )}
 
-        {step === "otp" && (
+        {step === "verify" && (
           <>
-            <p className="signup-otp-instructions">Enter the 6-digit code sent to {formData.email}.</p>
-            <input
-              type="text"
-              name="otp"
-              placeholder="6-digit verification code"
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength="6"
-              aria-label="6-digit email verification code"
-              required
-            />
-            <button type="submit" disabled={isBusy}>{isBusy ? "Verifying…" : "Verify code"}</button>
-            <button type="button" className="signup-secondary-button" onClick={sendOtp} disabled={isBusy}>Resend code</button>
-            <button type="button" className="signup-secondary-button" onClick={() => { setError(""); setMessage(""); setStep("details"); }} disabled={isBusy}>Change signup details</button>
+            <p className="signup-otp-instructions">
+              Check your inbox at <strong>{formData.email}</strong> and click the verification link, then click below to finish creating your account.
+            </p>
+            <button type="submit" disabled={isBusy}>{isBusy ? "Checking verification…" : "I've Verified My Email"}</button>
+            <button type="button" className="signup-secondary-button" onClick={resendVerificationEmail} disabled={isBusy}>Resend verification email</button>
+            <button
+              type="button"
+              className="signup-secondary-button"
+              onClick={() => {
+                sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+                setError("");
+                setMessage("");
+                setStep("details");
+              }}
+              disabled={isBusy}
+            >
+              Change signup details
+            </button>
           </>
         )}
 
@@ -252,8 +373,7 @@ const Signup = () => {
           </>
         )}
 
-        {step === "done" && <p>Already have an account? <Link to="/signin">Sign in</Link></p>}
-        {step !== "done" && <p>Already have an account? <Link to="/signin">Sign in</Link></p>}
+        <p>Already have an account? <Link to="/signin">Sign in</Link></p>
       </form>
     </div>
   );
