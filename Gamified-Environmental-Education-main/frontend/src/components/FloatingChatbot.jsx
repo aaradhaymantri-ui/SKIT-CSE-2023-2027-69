@@ -194,8 +194,8 @@ const FloatingChatbot = () => {
           <div
             className="w-full max-w-md h-[500px] rounded-3xl shadow-2xl border overflow-hidden chat-modal"
             style={{ 
-              background: 'linear-gradient(135deg, rgba(255,255,255,0.95), rgba(240,253,244,0.95))', 
-              borderColor: 'rgba(22,163,74,0.3)',
+              background: 'var(--panel)', 
+              borderColor: 'var(--border-subtle)',
               boxShadow: '0 25px 50px rgba(22,163,74,0.2)',
               backdropFilter: 'blur(20px)'
             }}
@@ -243,9 +243,9 @@ const FloatingChatbot = () => {
                     style={{
                       background: message.isUser 
                         ? 'linear-gradient(135deg, #10b981, #06b6d4)' 
-                        : 'linear-gradient(135deg, rgba(255,255,255,0.9), rgba(240,253,244,0.9))',
+                        : 'var(--surface-subtle)',
                       color: message.isUser ? '#fff' : 'var(--text)',
-                      border: message.isUser ? 'none' : '2px solid rgba(22,163,74,0.15)',
+                      border: message.isUser ? 'none' : '1px solid var(--border-subtle)',
                       backdropFilter: 'blur(10px)'
                     }}
                   >
@@ -260,9 +260,9 @@ const FloatingChatbot = () => {
                   <div
                     className="max-w-[85%] px-4 py-3 rounded-2xl rounded-bl-md text-sm shadow-lg"
                     style={{
-                      background: 'linear-gradient(135deg, rgba(255,255,255,0.9), rgba(240,253,244,0.9))',
+                      background: 'var(--surface-subtle)',
                       color: 'var(--text)',
-                      border: '2px solid rgba(22,163,74,0.15)',
+                      border: '1px solid var(--border-subtle)',
                       backdropFilter: 'blur(10px)'
                     }}
                   >
@@ -299,8 +299,8 @@ const FloatingChatbot = () => {
                   placeholder="Ask me about sustainability... 🌱"
                   className="flex-1 px-4 py-3 text-sm border rounded-2xl focus:outline-none focus:ring-2 focus:ring-green-500 transition-all duration-200"
                   style={{ 
-                    backgroundColor: '#ffffff', 
-                    borderColor: 'rgba(22,163,74,0.2)', 
+                    backgroundColor: 'var(--surface-subtle)', 
+                    borderColor: 'var(--border-subtle)', 
                     color: 'var(--text)' 
                   }}
                 />

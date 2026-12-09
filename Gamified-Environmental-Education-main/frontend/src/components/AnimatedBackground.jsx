@@ -1,10 +1,17 @@
 import React, { useEffect, useRef } from "react";
+import { useTheme } from "../context/ThemeContext";
 
 function AnimatedBackground() {
   const canvasRef = useRef(null);
   const rafRef = useRef(0);
   const particlesRef = useRef([]);
   const lastTsRef = useRef(0);
+  const { theme } = useTheme();
+  const isDarkRef = useRef(theme === "dark");
+
+  useEffect(() => {
+    isDarkRef.current = theme === "dark";
+  }, [theme]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -55,10 +62,16 @@ function AnimatedBackground() {
 
       ctx.clearRect(0, 0, width, height);
 
-      // soft gradient background tint (green/cyan/amber accent for light theme)
+      const isDark = isDarkRef.current;
       const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, "#f7fff8");
-      grad.addColorStop(1, "#ffffff");
+      if (isDark) {
+        grad.addColorStop(0, "#071318");
+        grad.addColorStop(0.55, "#0a1c22");
+        grad.addColorStop(1, "#0d242b");
+      } else {
+        grad.addColorStop(0, "#f7fff8");
+        grad.addColorStop(1, "#ffffff");
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
@@ -75,7 +88,9 @@ function AnimatedBackground() {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.closePath();
-        ctx.fillStyle = `hsla(${p.h}, 55%, 40%, ${p.a})`;
+        ctx.fillStyle = isDark
+          ? `hsla(${p.h}, 75%, 62%, ${Math.min(0.65, p.a * 1.3)})`
+          : `hsla(${p.h}, 55%, 40%, ${p.a})`;
         ctx.fill();
       });
 
