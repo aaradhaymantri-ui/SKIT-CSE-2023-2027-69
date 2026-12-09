@@ -15,6 +15,13 @@ const emailPattern = new RegExp(
   "u"
 );
 
+function isEmailDeliveryError(error) {
+  return (
+    error?.status >= 500 ||
+    /error sending (confirmation|magic link) email/i.test(error?.message || "")
+  );
+}
+
 function getEmailSendErrorMessage(error) {
   if (/failed to fetch|network error/i.test(error?.message || "")) {
     return "Could not reach the configured Supabase project to send your verification email. Check VITE_SUPABASE_URL in the repository-root .env.local and make sure that project is active.";
@@ -22,15 +29,15 @@ function getEmailSendErrorMessage(error) {
   if (
     error?.status === 429 ||
     error?.code === "over_email_send_rate_limit" ||
-    /rate limit/i.test(error?.message || "")
+    /rate limit|only request this after/i.test(error?.message || "")
   ) {
-    return "Supabase's email limit has been reached. Wait before requesting another verification email.";
+    return error?.message && /after \d+ seconds/i.test(error.message)
+      ? error.message
+      : "Supabase's email limit has been reached. Wait before requesting another verification email.";
   }
-  if (
-    error?.status >= 500 ||
-    /error sending (confirmation|magic link) email/i.test(error?.message || "")
-  ) {
-    return "Supabase could not send the verification email. In Supabase, turn off Custom SMTP to use the built-in sender, or correct the SMTP settings and use a sender address authorized by your email provider.";
+  if (isEmailDeliveryError(error)) {
+    const detail = error?.message ? ` (${error.message})` : "";
+    return `Supabase could not send the verification email${detail}. In Supabase Dashboard -> Authentication -> SMTP Settings, configure a working Custom SMTP sender for external emails or verify the recipient is an authorized Supabase project member.`;
   }
   return error?.message || "Unable to send the verification email. Please try again.";
 }
@@ -325,11 +332,16 @@ const Signup = () => {
     setFormData((current) => ({ ...current, [e.target.name]: e.target.value }));
   };
 
-  const sendOtpVerificationLink = async (supabase, normalizedEmail, redirectTo) => {
+  const sendOtpVerificationLink = async (
+    supabase,
+    normalizedEmail,
+    redirectTo,
+    { shouldCreateUser = false } = {}
+  ) => {
     const { error: otpError } = await supabase.auth.signInWithOtp({
       email: normalizedEmail,
       options: {
-        shouldCreateUser: false,
+        shouldCreateUser,
         emailRedirectTo: redirectTo,
       },
     });
@@ -368,6 +380,12 @@ const Signup = () => {
         (!signUpError && Array.isArray(data?.user?.identities) && data.user.identities.length === 0);
 
       if (signUpError && !alreadyRegistered) {
+        if (isEmailDeliveryError(signUpError)) {
+          await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo, {
+            shouldCreateUser: true,
+          });
+          return;
+        }
         throw signUpError;
       }
 
@@ -388,7 +406,15 @@ const Signup = () => {
             email: normalizedEmail,
             options: { emailRedirectTo: redirectTo },
           });
-          if (resendErr) throw resendErr;
+          if (resendErr) {
+            if (isEmailDeliveryError(resendErr)) {
+              await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo, {
+                shouldCreateUser: true,
+              });
+              return;
+            }
+            throw resendErr;
+          }
           persistPendingSignup("signup");
           setStep("verify");
           setMessage(
@@ -429,7 +455,9 @@ const Signup = () => {
     const supabase = getSupabaseClient();
     try {
       if (verificationMethod === "otp") {
-        await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo);
+        await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo, {
+          shouldCreateUser: true,
+        });
         setMessage(`Verification email resent to ${normalizedEmail}.`);
         return;
       }
@@ -439,7 +467,16 @@ const Signup = () => {
         email: normalizedEmail,
         options: { emailRedirectTo: redirectTo },
       });
-      if (resendError) throw resendError;
+      if (resendError) {
+        if (isEmailDeliveryError(resendError)) {
+          await sendOtpVerificationLink(supabase, normalizedEmail, redirectTo, {
+            shouldCreateUser: true,
+          });
+          setMessage(`Verification email resent to ${normalizedEmail}.`);
+          return;
+        }
+        throw resendError;
+      }
       setMessage(`Verification email resent to ${normalizedEmail}.`);
     } catch (err) {
       console.error("Unable to resend verification email:", err);
