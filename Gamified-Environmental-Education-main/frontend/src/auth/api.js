@@ -1,34 +1,12 @@
 export const API_URL = import.meta.env.VITE_API_URL
   || `${window.location.protocol}//${window.location.hostname}:5000`;
 
-export const DEMO_USER = {
-  id: 1,
-  name: "Demo User",
-  email: "demo@ecoquest.local",
-  role: "user",
-};
-
 let accessToken = null;
 let refreshInFlight = null;
 
-export function isDemoMode() {
-  return localStorage.getItem("ecoquest-demo-mode") === "true";
-}
-
-export function setDemoMode(enabled) {
-  if (enabled) {
-    localStorage.setItem("ecoquest-demo-mode", "true");
-    accessToken = "demo-token";
-    saveUser(DEMO_USER);
-    return;
-  }
-
-  localStorage.removeItem("ecoquest-demo-mode");
-  clearSavedUser();
-}
-
 function saveUser(user) {
   localStorage.removeItem("authToken");
+  localStorage.removeItem("ecoquest-demo-mode");
   localStorage.setItem("currentUser", JSON.stringify(user));
   localStorage.setItem("userName", user.name);
 }
@@ -38,14 +16,8 @@ function clearSavedUser() {
   localStorage.removeItem("currentUser");
   localStorage.removeItem("userName");
   localStorage.removeItem("authToken");
+  localStorage.removeItem("ecoquest-demo-mode");
   window.dispatchEvent(new Event("ecoquest:session-expired"));
-}
-
-function mockJsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
 }
 
 async function requestCsrfToken() {
@@ -104,12 +76,7 @@ async function rotateRefreshToken() {
 }
 
 export async function restoreSession() {
-  if (isDemoMode()) {
-    saveUser(DEMO_USER);
-    accessToken = "demo-token";
-    return DEMO_USER;
-  }
-
+  localStorage.removeItem("ecoquest-demo-mode");
   try {
     const data = await rotateRefreshToken();
     return data.user;
@@ -120,26 +87,6 @@ export async function restoreSession() {
 }
 
 export async function authFetch(url, options = {}) {
-  if (isDemoMode()) {
-    if (url.includes("/profile")) {
-      return mockJsonResponse({ user: DEMO_USER });
-    }
-    if (url.includes("/missions")) {
-      if (url.includes("/complete")) {
-        return mockJsonResponse({ message: "Mission completed", stats: { points: 210, completedCount: 3, streak: 4 } }, 201);
-      }
-      return mockJsonResponse({
-        missions: [
-          { id: 1, title: "Carry a cloth bag", description: "Use a cloth bag for shopping this week.", frequency: "weekly", points: 50, completed: true, reflection: "Used my reusable bag for all shopping trips." },
-          { id: 2, title: "Plant a sapling", description: "Plant and care for a native sapling.", frequency: "daily", points: 75, completed: false, reflection: "" },
-          { id: 3, title: "Turn off unused lights", description: "Save electricity by switching off lights when not needed.", frequency: "daily", points: 40, completed: true, reflection: "Turned off extra lights at the hostel." },
-        ],
-        stats: { points: 210, completedCount: 3, streak: 4 },
-      });
-    }
-    return mockJsonResponse({ ok: true });
-  }
-
   if (!accessToken) {
     try {
       await rotateRefreshToken();
