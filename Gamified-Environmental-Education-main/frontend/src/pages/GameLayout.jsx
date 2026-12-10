@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import AccountHeader from '../components/AccountHeader';
 import { Link } from 'react-router-dom';
 import AnimatedBackground from '../components/AnimatedBackground.jsx';
+import { API_URL, authFetch } from '../auth/api';
+import { useAuth } from '../auth/AuthContext';
 
 function NavigationSection() {
   return (
@@ -93,7 +95,23 @@ const games = [
 
 export default function Games() {
   const [activeTab] = useState('games');
-  const user = { name: 'Ruchikesha', ecoPoints: 1250 };
+  const { user: authUser } = useAuth();
+  const [customGames, setCustomGames] = useState([]);
+  const user = { name: authUser?.name || 'Eco Player', ecoPoints: authUser?.xp || 0 };
+
+  useEffect(() => {
+    if (!authUser?.id) return;
+    let cancelled = false;
+    authFetch(`${API_URL}/custom-games`)
+      .then((r) => (r.ok ? r.json() : { games: [] }))
+      .then((body) => {
+        if (!cancelled) setCustomGames(body.games || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   return (
     <div className="min-h-screen font-sans relative" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
@@ -178,6 +196,46 @@ export default function Games() {
                 ))}
               </div>
             </div>
+
+            {customGames.length > 0 && (
+              <div
+                className="rounded-3xl p-6 sm:p-8"
+                style={{
+                  background: 'var(--panel)',
+                  border: '1px solid var(--border-subtle)',
+                  boxShadow: '0 8px 24px rgba(22,163,74,0.06)',
+                }}
+              >
+                <h2 className="text-2xl font-bold text-center mb-6" style={{ color: 'var(--text)' }}>
+                  Custom Educator Games
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {customGames.map((cg) => (
+                    <div
+                      key={cg.id}
+                      className="rounded-2xl p-6 border text-center"
+                      style={{ background: 'rgba(16,185,129,0.08)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="inline-block rounded-full bg-emerald-100 px-3 py-0.5 text-xs font-bold uppercase text-emerald-800">
+                        {cg.gameType.replace('_', ' ')} · +{cg.xpReward} XP
+                      </span>
+                      <h3 className="mt-2 text-xl font-bold" style={{ color: 'var(--text)' }}>{cg.title}</h3>
+                      {cg.description && (
+                        <p className="mt-2 text-sm mb-4" style={{ color: 'var(--muted)' }}>{cg.description}</p>
+                      )}
+                      <Link to={`/custom-games/${cg.id}`}>
+                        <button
+                          className="mt-2 px-6 py-2.5 rounded-2xl font-semibold text-white"
+                          style={{ background: 'linear-gradient(135deg, #10b981, #06b6d4)' }}
+                        >
+                          Play Custom Game
+                        </button>
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Game Stats */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

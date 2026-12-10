@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 import jwt
 from admin_routes import admin_bp
 from auth_helpers import JWT_AUDIENCE, JWT_ISSUER, require_authenticated_user
+from educator_routes import educator_bp
 from models import db, AuthSession, Mission, MissionCompletion, User
 import gamification_models  # noqa: F401
 import quiz_models  # noqa: F401
@@ -87,6 +88,7 @@ app.register_blueprint(quiz_bp)
 app.register_blueprint(gamification_bp)
 app.register_blueprint(analytics_bp)
 app.register_blueprint(admin_bp)
+app.register_blueprint(educator_bp)
 app.config["SECRET_KEY"] = security_settings["secret_key"]
 app.config["DEBUG"] = security_settings["debug"]
 app.config["COOKIE_SECURE"] = security_settings["cookie_secure"]
