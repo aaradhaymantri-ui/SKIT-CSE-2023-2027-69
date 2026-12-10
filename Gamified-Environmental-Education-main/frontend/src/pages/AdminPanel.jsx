@@ -4,6 +4,9 @@ import AdminBackupImport from "../components/AdminBackupImport";
 import AdminContentManager from "../components/AdminContentManager";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import CanvasAnalyticsCharts from "../components/CanvasAnalyticsCharts";
+import ClassDashboardSection from "../components/ClassDashboardSection";
+import CustomGameCreatorSection from "../components/CustomGameCreatorSection";
+import TeacherDashboardSection from "../components/TeacherDashboardSection";
 import { API_URL, authFetch } from "../auth/api";
 import { useAuth } from "../auth/AuthContext";
 
@@ -147,6 +150,9 @@ export default function AdminPanel() {
         <div className="mb-5 flex flex-wrap gap-2">
           {[
             ["users", `Users (${users.length})`],
+            ["teacher", "Teacher Dashboard"],
+            ["class", "Class Dashboard"],
+            ["gameCreator", "Custom Game Creator"],
             ["challenges", `Challenges (${submissions.length})`],
             ["analytics", "Topic Analytics"],
             ["content", "Content Management"],
@@ -374,6 +380,12 @@ export default function AdminPanel() {
               </table>
             </div>
           </div>
+        ) : tab === "teacher" ? (
+          <TeacherDashboardSection onStatus={handleChildStatus} />
+        ) : tab === "class" ? (
+          <ClassDashboardSection onStatus={handleChildStatus} />
+        ) : tab === "gameCreator" ? (
+          <CustomGameCreatorSection onStatus={handleChildStatus} />
         ) : tab === "content" ? (
           <AdminContentManager onStatus={handleChildStatus} />
         ) : (

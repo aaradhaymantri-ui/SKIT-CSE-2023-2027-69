@@ -21,6 +21,10 @@ import Deck from "./pages/Deck";
 import Games from "./pages/GameLayout";
 import Landing from "./pages/Landing";
 import AdminPanel from "./pages/AdminPanel";
+import TeacherDashboard from "./pages/TeacherDashboard";
+import ClassDashboard from "./pages/ClassDashboard";
+import CustomGameCreator from "./pages/CustomGameCreator";
+import CustomGamePlay from "./pages/CustomGamePlay";
 import QuizHistory from "./pages/QuizHistory";
 import QuizAttemptDetail from "./pages/QuizAttemptDetail";
 import Badges from "./pages/Badges";
@@ -117,8 +121,12 @@ function App() {
                 <Route path="/learntopics" element={<FlashCardPage />} />
                 <Route path="/deck/:topic" element={<Deck />} />
                 <Route path="/games" element={<Games />} />
+                <Route path="/custom-games/:gameId" element={<ProtectedRoute><CustomGamePlay /></ProtectedRoute>} />
                 <Route path="/admin/login" element={<Navigate to="/signin" replace />} />
                 <Route path="/admin" element={<ProtectedRoute adminOnly><AdminPanel /></ProtectedRoute>} />
+                <Route path="/teacher-dashboard" element={<ProtectedRoute adminOnly><TeacherDashboard /></ProtectedRoute>} />
+                <Route path="/class-dashboard" element={<ProtectedRoute adminOnly><ClassDashboard /></ProtectedRoute>} />
+                <Route path="/game-creator" element={<ProtectedRoute adminOnly><CustomGameCreator /></ProtectedRoute>} />
                 <Route path="/404" element={<NotFound />} />
                 <Route path="/500" element={<ServerError />} />
                 <Route path="*" element={<NotFound />} />

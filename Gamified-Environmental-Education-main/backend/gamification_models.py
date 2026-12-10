@@ -1,3 +1,5 @@
+import json
+
 from models import db
 
 
@@ -134,5 +136,64 @@ class RewardTransaction(db.Model):
             "sourceType": self.source_type,
             "sourceId": self.source_id,
             "description": self.description,
+            "createdAt": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class CustomGame(db.Model):
+    __tablename__ = "custom_games"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(140), nullable=False)
+    game_type = db.Column(db.String(30), nullable=False, index=True)  # 'quiz' | 'word_puzzle' | 'drag_and_drop'
+    category = db.Column(db.String(60), nullable=False, default="general")
+    description = db.Column(db.String(400), nullable=False, default="")
+    config_json = db.Column(db.Text, nullable=False)
+    xp_reward = db.Column(db.Integer, nullable=False, default=30)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=db.func.now())
+
+    def to_dict(self, include_answers=False):
+        try:
+            config = json.loads(self.config_json or "{}")
+        except ValueError:
+            config = {}
+
+        if not include_answers and self.game_type == "quiz":
+            sanitized_questions = [
+                {
+                    "prompt": q.get("prompt", ""),
+                    "options": q.get("options", []),
+                }
+                for q in config.get("questions", [])
+            ]
+            config = {"questions": sanitized_questions}
+        elif not include_answers and self.game_type == "drag_and_drop":
+            config = {
+                "bins": config.get("bins", []),
+                "items": [{"name": item.get("name", "")} for item in config.get("items", [])],
+            }
+        elif not include_answers and self.game_type == "word_puzzle":
+            config = {
+                "words": [
+                    {
+                        "length": len(str(w.get("word", ""))),
+                        "clue": w.get("clue", ""),
+                        "fact": w.get("fact", ""),
+                    }
+                    for w in config.get("words", [])
+                ]
+            }
+
+        return {
+            "id": self.id,
+            "title": self.title,
+            "gameType": self.game_type,
+            "category": self.category,
+            "description": self.description,
+            "config": config,
+            "xpReward": self.xp_reward,
+            "active": self.active,
             "createdAt": self.created_at.isoformat() if self.created_at else None,
         }
