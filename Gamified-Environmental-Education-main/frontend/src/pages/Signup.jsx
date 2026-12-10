@@ -133,21 +133,31 @@ const Signup = () => {
     if (creatingAccountRef.current) return;
     creatingAccountRef.current = true;
     try {
-      const response = await fetch(`${API_URL}/signup`, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          ...payload,
-          email: payload.email.trim().toLowerCase(),
-          phone: payload.phone.trim(),
-        }),
-      });
+      let response;
+      try {
+        response = await fetch(`${API_URL}/signup`, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            ...payload,
+            email: payload.email.trim().toLowerCase(),
+            phone: payload.phone.trim(),
+          }),
+        });
+      } catch (networkErr) {
+        if (/failed to fetch|network/i.test(networkErr?.message || "")) {
+          throw new Error(
+            `Could not reach the EcoQuest backend server at ${API_URL}. Make sure the Flask backend is running on port 5000, then click "Complete sign up" again.`
+          );
+        }
+        throw networkErr;
+      }
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(result.error || "Unable to create your account.");
       }
