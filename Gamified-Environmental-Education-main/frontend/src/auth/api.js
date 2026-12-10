@@ -31,18 +31,19 @@ async function requestCsrfToken() {
   return data.csrfToken;
 }
 
-export async function signIn(email, password) {
-  return authenticate("/signin", email, password);
+export async function signIn(email, password, portal) {
+  return authenticate("/signin", email, password, portal);
 }
 
-async function authenticate(path, email, password) {
+async function authenticate(path, email, password, portal) {
   let response;
+  const payload = portal ? { email, password, portal } : { email, password };
   try {
     response = await fetch(`${API_URL}${path}`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(payload),
     });
   } catch (err) {
     if (/failed to fetch|network/i.test(err?.message || "")) {

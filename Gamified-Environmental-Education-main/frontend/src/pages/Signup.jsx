@@ -127,6 +127,8 @@ const Signup = () => {
     email: "",
     password: "",
     confirmPassword: "",
+    accountType: "student",
+    teacherCode: "",
   });
   const formDataRef = useRef(formData);
   const stepRef = useRef(step);
@@ -149,9 +151,14 @@ const Signup = () => {
             Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({
-            ...payload,
-            email: payload.email.trim().toLowerCase(),
+            name: payload.name,
             phone: payload.phone.trim(),
+            email: payload.email.trim().toLowerCase(),
+            password: payload.password,
+            accountType: payload.accountType || "student",
+            ...(payload.accountType === "teacher" && payload.teacherCode?.trim()
+              ? { teacherCode: payload.teacherCode.trim() }
+              : {}),
           }),
         });
       } catch (networkErr) {
@@ -200,6 +207,8 @@ const Signup = () => {
             email: parsed.email,
             password: parsed.password,
             confirmPassword: parsed.confirmPassword || parsed.password,
+            accountType: parsed.accountType === "teacher" ? "teacher" : "student",
+            teacherCode: parsed.teacherCode || "",
           };
           setFormData(pending);
           setVerificationMethod(parsed.verificationMethod === "otp" ? "otp" : "signup");
@@ -624,6 +633,43 @@ const Signup = () => {
 
         {step === "details" && (
           <fieldset disabled={isBusy}>
+            <div className="role-toggle-grid" role="radiogroup" aria-label="Sign up account type">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={formData.accountType === "student"}
+                className={`role-option-btn ${formData.accountType === "student" ? "active" : ""}`}
+                onClick={() => setFormData((current) => ({ ...current, accountType: "student", teacherCode: "" }))}
+              >
+                <span aria-hidden="true">🎓</span> Student
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={formData.accountType === "teacher"}
+                className={`role-option-btn ${formData.accountType === "teacher" ? "active" : ""}`}
+                onClick={() => setFormData((current) => ({ ...current, accountType: "teacher" }))}
+              >
+                <span aria-hidden="true">👩‍🏫</span> Teacher
+              </button>
+            </div>
+
+            {formData.accountType === "teacher" && (
+              <div className="signup-teacher-box">
+                <input
+                  type="text"
+                  name="teacherCode"
+                  placeholder="Teacher Access Code (optional — blank requests admin approval)"
+                  value={formData.teacherCode}
+                  onChange={handleChange}
+                  maxLength="64"
+                />
+                <p className="signup-teacher-hint">
+                  Enter your school&apos;s Teacher Access Code for instant Teacher Dashboard access, or leave it blank to request admin approval.
+                </p>
+              </div>
+            )}
+
             <input type="text" name="name" placeholder="Full Name" value={formData.name} onChange={handleChange} title="Enter a name using letters, spaces, apostrophes, periods, or hyphens" maxLength="100" aria-invalid={Boolean(nameWarning)} aria-describedby={nameWarning ? "signup-name-warning" : undefined} required />
             {nameWarning && <p className="signup-field-warning" id="signup-name-warning" role="alert">{nameWarning}</p>}
 

@@ -4,7 +4,7 @@ from flask import Blueprint, g, jsonify, request
 from sqlalchemy import case, func
 from sqlalchemy.orm import joinedload
 
-from admin_routes import require_admin_user
+from admin_routes import require_educator_user
 from auth_helpers import require_authenticated_user
 from gamification_models import ChallengeSubmission, CustomGame
 from gamification_service import (
@@ -164,7 +164,7 @@ def _build_student_progress_rows(class_filter=None, school_filter=None):
 
 
 @educator_bp.get("/admin/class-dashboard")
-@require_admin_user
+@require_educator_user
 def admin_class_dashboard():
     class_filter = request.args.get("className", "").strip()
     school_filter = request.args.get("school", "").strip()
@@ -243,7 +243,7 @@ def admin_class_dashboard():
 
 
 @educator_bp.patch("/admin/students/<int:user_id>/class")
-@require_admin_user
+@require_educator_user
 def admin_update_student_class(user_id):
     student = db.session.get(User, user_id)
     if not student:
@@ -266,7 +266,7 @@ def admin_update_student_class(user_id):
 
 
 @educator_bp.get("/admin/teacher-dashboard")
-@require_admin_user
+@require_educator_user
 def admin_teacher_dashboard():
     students = _build_student_progress_rows()
     needs_support = [
@@ -324,7 +324,7 @@ def admin_teacher_dashboard():
 
 
 @educator_bp.post("/admin/missions")
-@require_admin_user
+@require_educator_user
 def admin_create_mission():
     data = request.get_json(silent=True) or {}
     title = (data.get("title") or "").strip()[:120]
@@ -360,7 +360,7 @@ def admin_create_mission():
 
 
 @educator_bp.patch("/admin/missions/<int:mission_id>")
-@require_admin_user
+@require_educator_user
 def admin_update_mission(mission_id):
     mission = db.session.get(Mission, mission_id)
     if not mission:
@@ -388,14 +388,14 @@ def admin_update_mission(mission_id):
 
 
 @educator_bp.get("/admin/custom-games")
-@require_admin_user
+@require_educator_user
 def admin_list_custom_games():
     games = CustomGame.query.order_by(CustomGame.created_at.desc(), CustomGame.id.desc()).all()
     return jsonify({"games": [game.to_dict(include_answers=True) for game in games]})
 
 
 @educator_bp.post("/admin/custom-games")
-@require_admin_user
+@require_educator_user
 def admin_create_custom_game():
     data = request.get_json(silent=True) or {}
     title = (data.get("title") or "").strip()[:140]
@@ -429,7 +429,7 @@ def admin_create_custom_game():
 
 
 @educator_bp.patch("/admin/custom-games/<int:game_id>")
-@require_admin_user
+@require_educator_user
 def admin_update_custom_game(game_id):
     game = db.session.get(CustomGame, game_id)
     if not game:
@@ -458,7 +458,7 @@ def admin_update_custom_game(game_id):
 
 
 @educator_bp.delete("/admin/custom-games/<int:game_id>")
-@require_admin_user
+@require_educator_user
 def admin_delete_custom_game(game_id):
     game = db.session.get(CustomGame, game_id)
     if not game:

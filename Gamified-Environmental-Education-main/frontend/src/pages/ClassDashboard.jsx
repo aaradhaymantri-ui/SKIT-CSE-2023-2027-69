@@ -1,9 +1,12 @@
 import React, { useCallback, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
 import ClassDashboardSection from "../components/ClassDashboardSection";
+import { useAuth } from "../auth/AuthContext";
 
 export default function ClassDashboard() {
+  const navigate = useNavigate();
+  const { user, signOut } = useAuth();
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -11,6 +14,11 @@ export default function ClassDashboard() {
     setError(nextErr);
     setMessage(nextMsg);
   }, []);
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate("/signin", { replace: true });
+  };
 
   return (
     <div className="min-h-screen p-6" style={{ background: "#0f172a", color: "#e2e8f0" }}>
@@ -22,9 +30,12 @@ export default function ClassDashboard() {
             <h1 className="text-3xl font-bold">Class Dashboard</h1>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link to="/admin" className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white">← Admin Panel</Link>
+            {user?.role === "admin" && (
+              <Link to="/admin" className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white">← Admin Panel</Link>
+            )}
             <Link to="/teacher-dashboard" className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">Teacher Dashboard</Link>
             <Link to="/game-creator" className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white">Custom Game Creator</Link>
+            <button type="button" onClick={handleSignOut} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white">Sign out</button>
           </div>
         </div>
         {error && <p className="rounded bg-red-900/70 p-3 text-sm text-red-100">{error}</p>}

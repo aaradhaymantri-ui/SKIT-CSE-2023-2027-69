@@ -45,6 +45,19 @@ def require_admin_user(view):
     return wrapped
 
 
+def require_educator_user(view):
+    """Require an authenticated active user with the teacher or admin role."""
+
+    @wraps(view)
+    @require_authenticated_user
+    def wrapped(*args, **kwargs):
+        if g.current_user.role not in ("admin", "teacher"):
+            return jsonify({"error": "Teacher or admin access required"}), 403
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
 def _derive_backup_key(secret_text, salt):
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
