@@ -57,8 +57,9 @@ def get_security_settings(environ=None):
         raise RuntimeError("Production requires an explicit CORS_ORIGINS allowlist")
     if not cors_origins:
         cors_origins = [
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
+            f"http://{host}:{port}"
+            for port in range(5173, 5180)
+            for host in ("localhost", "127.0.0.1")
         ]
 
     for origin in cors_origins:
