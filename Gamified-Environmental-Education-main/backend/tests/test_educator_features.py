@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
@@ -229,6 +230,115 @@ class EducatorDashboardAndGameCreatorTests(unittest.TestCase):
         with app.app_context():
             tx_count = RewardTransaction.query.filter_by(user_id=self.s1_id, source_type="custom_game").count()
             self.assertEqual(tx_count, 3)
+
+    def test_teacher_signup_with_code_and_portal_signin(self):
+        prev_code = app.config.get("TEACHER_ACCESS_CODE", "")
+        app.config["TEACHER_ACCESS_CODE"] = "SECRET-TEACHER-CODE"
+        try:
+            with patch("app.verify_supabase_email_token", return_value=True):
+                bad_code = self.client.post(
+                    "/signup",
+                    headers={"Authorization": "Bearer ok"},
+                    json={
+                        "name": "Wrong Code Teacher",
+                        "phone": "+919876543210",
+                        "email": "wrongcode@eco.test",
+                        "password": "a secure password",
+                        "accountType": "teacher",
+                        "teacherCode": "NOPE",
+                    },
+                )
+                self.assertEqual(bad_code.status_code, 403)
+
+                ok_res = self.client.post(
+                    "/signup",
+                    headers={"Authorization": "Bearer ok"},
+                    json={
+                        "name": "Real Teacher",
+                        "phone": "+919876543211",
+                        "email": "teacher1@eco.test",
+                        "password": "a secure password",
+                        "accountType": "teacher",
+                        "teacherCode": "SECRET-TEACHER-CODE",
+                    },
+                )
+                self.assertEqual(ok_res.status_code, 201)
+                teacher_user = ok_res.get_json()["user"]
+                self.assertEqual(teacher_user["role"], "teacher")
+                self.assertEqual(teacher_user["account_type"], "teacher")
+                self.assertEqual(teacher_user["teacher_status"], "approved")
+        finally:
+            app.config["TEACHER_ACCESS_CODE"] = prev_code
+
+        wrong_portal = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={"email": "teacher1@eco.test", "password": "a secure password", "portal": "student"},
+        )
+        self.assertEqual(wrong_portal.status_code, 403)
+
+        right_portal = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={"email": "teacher1@eco.test", "password": "a secure password", "portal": "teacher"},
+        )
+        self.assertEqual(right_portal.status_code, 200)
+        t_token = right_portal.get_json()["accessToken"]
+        t_headers = {"Authorization": f"Bearer {t_token}"}
+
+        self.assertEqual(self.client.get("/admin/teacher-dashboard", headers=t_headers).status_code, 200)
+        self.assertEqual(self.client.get("/admin/class-dashboard", headers=t_headers).status_code, 200)
+        self.assertEqual(self.client.get("/admin/users", headers=t_headers).status_code, 403)
+
+        # Student cannot sign in using Teacher portal
+        stu_wrong = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={"email": "s1@eco.test", "password": "correct horse battery staple", "portal": "teacher"},
+        )
+        self.assertEqual(stu_wrong.status_code, 403)
+
+    def test_pending_teacher_requires_admin_approval(self):
+        with patch("app.verify_supabase_email_token", return_value=True):
+            pending_res = self.client.post(
+                "/signup",
+                headers={"Authorization": "Bearer ok"},
+                json={
+                    "name": "Pending Teacher",
+                    "phone": "+919876543212",
+                    "email": "pendingteacher@eco.test",
+                    "password": "a secure password",
+                    "accountType": "teacher",
+                },
+            )
+        self.assertEqual(pending_res.status_code, 201)
+        pending_user = pending_res.get_json()["user"]
+        self.assertEqual(pending_user["role"], "user")
+        self.assertEqual(pending_user["account_type"], "teacher")
+        self.assertEqual(pending_user["teacher_status"], "pending")
+
+        blocked = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={"email": "pendingteacher@eco.test", "password": "a secure password", "portal": "teacher"},
+        )
+        self.assertEqual(blocked.status_code, 403)
+
+        approve = self.client.patch(
+            f"/admin/users/{pending_user['id']}",
+            headers=self._auth(self.admin_id),
+            json={"teacher_status": "approved"},
+        )
+        self.assertEqual(approve.status_code, 200)
+        self.assertEqual(approve.get_json()["user"]["role"], "teacher")
+        self.assertEqual(approve.get_json()["user"]["teacher_status"], "approved")
+
+        allowed = self.client.post(
+            "/signin",
+            headers={"Origin": "http://localhost:5173"},
+            json={"email": "pendingteacher@eco.test", "password": "a secure password", "portal": "teacher"},
+        )
+        self.assertEqual(allowed.status_code, 200)
 
 
 if __name__ == "__main__":

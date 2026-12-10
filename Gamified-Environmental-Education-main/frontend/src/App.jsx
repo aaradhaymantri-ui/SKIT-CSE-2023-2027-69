@@ -68,7 +68,7 @@ function ConditionalChatbot() {
   return <FloatingChatbot />;
 }
 
-function ProtectedRoute({ children, adminOnly = false }) {
+function ProtectedRoute({ children, adminOnly = false, educatorOnly = false }) {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -78,12 +78,18 @@ function ProtectedRoute({ children, adminOnly = false }) {
     return <Navigate to="/signin" replace />;
   }
   if (adminOnly && user.role !== "admin") {
+    return <Navigate to={user.role === "teacher" ? "/teacher-dashboard" : "/signin"} replace />;
+  }
+  if (educatorOnly && user.role !== "admin" && user.role !== "teacher") {
     return <Navigate to="/signin" replace />;
   }
-  if (!adminOnly && user.role === "admin") {
+  if (!adminOnly && !educatorOnly && user.role === "admin") {
     return <Navigate to="/admin" replace />;
   }
-  if (!adminOnly && user.role !== "user") {
+  if (!adminOnly && !educatorOnly && user.role === "teacher") {
+    return <Navigate to="/teacher-dashboard" replace />;
+  }
+  if (!adminOnly && !educatorOnly && user.role !== "user") {
     return <Navigate to="/signin" replace />;
   }
   return children;
@@ -124,9 +130,9 @@ function App() {
                 <Route path="/custom-games/:gameId" element={<ProtectedRoute><CustomGamePlay /></ProtectedRoute>} />
                 <Route path="/admin/login" element={<Navigate to="/signin" replace />} />
                 <Route path="/admin" element={<ProtectedRoute adminOnly><AdminPanel /></ProtectedRoute>} />
-                <Route path="/teacher-dashboard" element={<ProtectedRoute adminOnly><TeacherDashboard /></ProtectedRoute>} />
-                <Route path="/class-dashboard" element={<ProtectedRoute adminOnly><ClassDashboard /></ProtectedRoute>} />
-                <Route path="/game-creator" element={<ProtectedRoute adminOnly><CustomGameCreator /></ProtectedRoute>} />
+                <Route path="/teacher-dashboard" element={<ProtectedRoute educatorOnly><TeacherDashboard /></ProtectedRoute>} />
+                <Route path="/class-dashboard" element={<ProtectedRoute educatorOnly><ClassDashboard /></ProtectedRoute>} />
+                <Route path="/game-creator" element={<ProtectedRoute educatorOnly><CustomGameCreator /></ProtectedRoute>} />
                 <Route path="/404" element={<NotFound />} />
                 <Route path="/500" element={<ServerError />} />
                 <Route path="*" element={<NotFound />} />

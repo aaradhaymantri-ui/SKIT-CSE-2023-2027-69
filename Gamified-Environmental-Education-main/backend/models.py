@@ -21,6 +21,8 @@ class User(db.Model):
     class_name = db.Column(db.String(50))
     password_hash = db.Column(db.String(256))
     role = db.Column(db.String(20), nullable=False, default="user")
+    account_type = db.Column(db.String(20), nullable=False, default="student")
+    teacher_status = db.Column(db.String(20), nullable=False, default="none")
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     is_super_admin = db.Column(db.Boolean, nullable=False, default=False)
     xp = db.Column(db.Integer, nullable=False, default=0)
@@ -74,12 +76,29 @@ class User(db.Model):
         return self.username
 
     def to_dict(self):
+        normalized_role = (
+            "admin"
+            if self.role == "admin"
+            else ("teacher" if self.role == "teacher" else "user")
+        )
+        normalized_account_type = (
+            "teacher"
+            if self.account_type == "teacher" or normalized_role in ("teacher", "admin")
+            else "student"
+        )
+        normalized_teacher_status = (
+            "approved"
+            if normalized_role in ("teacher", "admin")
+            else (self.teacher_status or "none")
+        )
         return {
             "id": self.id,
             "name": self.name,
             "email": self.email,
             "phone": self.phone,
-            "role": "admin" if self.role == "admin" else "user",
+            "role": normalized_role,
+            "account_type": normalized_account_type,
+            "teacher_status": normalized_teacher_status,
             "is_active": self.is_active,
             "is_super_admin": self.is_super_admin,
             "xp": self.xp or 0,

@@ -191,7 +191,8 @@ export default function AdminPanel() {
                 className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white"
               >
                 <option value="all">All Roles</option>
-                <option value="user">Users</option>
+                <option value="user">Students</option>
+                <option value="teacher">Teachers</option>
                 <option value="admin">Admins</option>
               </select>
               <select
@@ -230,6 +231,7 @@ export default function AdminPanel() {
                   <th className="p-3">Name</th>
                   <th className="p-3">Email</th>
                   <th className="p-3">XP / Coins</th>
+                  <th className="p-3">Account</th>
                   <th className="p-3">Role</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Actions</th>
@@ -241,10 +243,23 @@ export default function AdminPanel() {
                     <td className="p-3">{user.name}</td>
                     <td className="p-3">{user.email}</td>
                     <td className="p-3">{user.xp || 0} XP · {user.eco_coins || 0} 🪙</td>
-                    <td className="p-3 capitalize">{user.role}</td>
+                    <td className="p-3 capitalize">
+                      <span>{user.account_type || (user.role === "user" ? "student" : "teacher")}</span>
+                      {user.account_type === "teacher" && user.teacher_status === "pending" && (
+                        <span className="ml-2 rounded-full bg-amber-900/70 px-2 py-0.5 text-xs font-semibold text-amber-200">
+                          Pending
+                        </span>
+                      )}
+                      {user.account_type === "teacher" && user.teacher_status === "rejected" && (
+                        <span className="ml-2 rounded-full bg-rose-900/70 px-2 py-0.5 text-xs font-semibold text-rose-200">
+                          Declined
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 capitalize">{user.role === "user" ? "Student" : user.role}</td>
                     <td className="p-3">{user.is_active ? "Active" : "Inactive"}</td>
                     <td className="p-3">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <button
                           className="rounded bg-emerald-600 px-3 py-1 text-white disabled:opacity-40"
                           onClick={() => updateUser(user.id, { is_active: !user.is_active })}
@@ -252,13 +267,33 @@ export default function AdminPanel() {
                         >
                           {user.is_active ? "Disable" : "Enable"}
                         </button>
+                        {user.account_type === "teacher" && user.teacher_status === "pending" && (
+                          <>
+                            <button
+                              className="rounded bg-teal-600 px-3 py-1 text-white"
+                              onClick={() => updateUser(user.id, { teacher_status: "approved" })}
+                            >
+                              Approve Teacher
+                            </button>
+                            <button
+                              className="rounded bg-rose-700 px-3 py-1 text-white"
+                              onClick={() => updateUser(user.id, { teacher_status: "rejected" })}
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
                         {currentUser?.is_super_admin && !user.is_super_admin && (
-                          <button
-                            className="rounded bg-sky-600 px-3 py-1 text-white"
-                            onClick={() => updateUser(user.id, { role: user.role === "admin" ? "user" : "admin" })}
+                          <select
+                            aria-label={`Role for ${user.name}`}
+                            value={user.role}
+                            onChange={(e) => updateUser(user.id, { role: e.target.value })}
+                            className="rounded bg-sky-700 px-2.5 py-1 text-white"
                           >
-                            {user.role === "admin" ? "Demote" : "Promote"}
-                          </button>
+                            <option value="user">Student</option>
+                            <option value="teacher">Teacher</option>
+                            <option value="admin">Admin</option>
+                          </select>
                         )}
                       </div>
                     </td>

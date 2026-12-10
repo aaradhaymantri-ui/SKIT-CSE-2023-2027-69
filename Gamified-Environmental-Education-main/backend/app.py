@@ -29,6 +29,7 @@ from gamification_routes import gamification_bp
 from gamification_service import award_xp_and_coins, calculate_user_streak, evaluate_and_award_badges
 from quiz_routes import quiz_bp
 
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env.local"))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env.local"))
 
 
@@ -97,6 +98,7 @@ app.config["CORS_ORIGINS"] = security_settings["cors_origins"]
 app.config["ROOT_ADMIN_EMAIL"] = os.environ.get(
     "ROOT_ADMIN_EMAIL", "aaradhaymantri@gmail.com"
 ).strip().lower()
+app.config["TEACHER_ACCESS_CODE"] = os.environ.get("TEACHER_ACCESS_CODE", "").strip()
 if not app.config["ROOT_ADMIN_EMAIL"]:
     raise RuntimeError("ROOT_ADMIN_EMAIL must be configured")
 CORS(
@@ -335,6 +337,14 @@ def migrate_legacy_accounts():
         db.session.execute(text(
             f"ALTER TABLE {user_table} ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'user'"
         ))
+    if "account_type" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN account_type VARCHAR(20) NOT NULL DEFAULT 'student'"
+        ))
+    if "teacher_status" not in user_columns:
+        db.session.execute(text(
+            f"ALTER TABLE {user_table} ADD COLUMN teacher_status VARCHAR(20) NOT NULL DEFAULT 'none'"
+        ))
     if "username" not in user_columns:
         db.session.execute(text(
             f"ALTER TABLE {user_table} ADD COLUMN username VARCHAR(50)"
@@ -396,12 +406,20 @@ def migrate_legacy_accounts():
 
     db.session.commit()
     for user in User.query.all():
-        if user.role not in ("user", "admin"):
+        if user.role not in ("user", "teacher", "admin"):
             user.role = "user"
         if user.email.strip().lower() == app.config["ROOT_ADMIN_EMAIL"]:
             user.role = "admin"
             user.is_active = True
             user.is_super_admin = True
+        if user.role in ("teacher", "admin"):
+            user.account_type = "teacher"
+            user.teacher_status = "approved"
+        else:
+            if user.account_type not in ("student", "teacher"):
+                user.account_type = "student"
+            if user.teacher_status not in ("none", "pending", "approved", "rejected"):
+                user.teacher_status = "pending" if user.account_type == "teacher" else "none"
         if not user.username or not user.username.strip():
             user.auto_username()
         if user.is_active is None:
@@ -512,16 +530,50 @@ def signup():
         app.logger.exception("Unable to verify signup email with Supabase")
         return jsonify({"error": "Email verification service is unavailable"}), 503
 
+    account_type = data.get("accountType", "student")
+    if not isinstance(account_type, str) or account_type.strip().lower() not in ("student", "teacher"):
+        return jsonify({"error": "Account type must be student or teacher"}), 400
+    account_type = account_type.strip().lower()
+    teacher_code = data.get("teacherCode", "")
+    if teacher_code is not None and not isinstance(teacher_code, str):
+        return jsonify({"error": "Teacher access code must be text"}), 400
+    teacher_code = (teacher_code or "").strip()
+
     if User.query.filter_by(email=email).first():
         return jsonify({"error": "Email already exists"}), 409
+
+    is_root_admin = email == app.config["ROOT_ADMIN_EMAIL"]
+    if is_root_admin:
+        assigned_role = "admin"
+        assigned_account_type = "teacher"
+        assigned_teacher_status = "approved"
+    elif account_type == "teacher":
+        assigned_account_type = "teacher"
+        configured_code = (app.config.get("TEACHER_ACCESS_CODE") or os.environ.get("TEACHER_ACCESS_CODE", "")).strip()
+        if teacher_code:
+            if not configured_code or not hmac.compare_digest(teacher_code, configured_code):
+                return jsonify({
+                    "error": "Invalid teacher access code. Leave the code blank to request admin approval, or enter a valid code."
+                }), 403
+            assigned_role = "teacher"
+            assigned_teacher_status = "approved"
+        else:
+            assigned_role = "user"
+            assigned_teacher_status = "pending"
+    else:
+        assigned_role = "user"
+        assigned_account_type = "student"
+        assigned_teacher_status = "none"
 
     new_user = User(
         name=name,
         phone=phone,
         email=email,
-        role="admin" if email == app.config["ROOT_ADMIN_EMAIL"] else "user",
+        role=assigned_role,
+        account_type=assigned_account_type,
+        teacher_status=assigned_teacher_status,
         is_active=True,
-        is_super_admin=email == app.config["ROOT_ADMIN_EMAIL"],
+        is_super_admin=is_root_admin,
     )
     new_user.auto_username()
 
@@ -533,8 +585,13 @@ def signup():
     new_user.set_password(password)
     db.session.add(new_user)
     db.session.commit()
+    signup_message = (
+        "Signup successful. Your teacher account is pending admin approval."
+        if assigned_account_type == "teacher" and assigned_teacher_status == "pending"
+        else "Signup successful."
+    )
     return jsonify({
-        "message": "Signup successful.",
+        "message": signup_message,
         "user": new_user.to_dict(),
     }), 201
 
@@ -550,9 +607,28 @@ def signin():
             or not data.get("password")):
         return jsonify({"error": "Email and password are required"}), 400
 
+    portal = data.get("portal")
+    if portal is not None:
+        if not isinstance(portal, str) or portal.strip().lower() not in ("student", "teacher"):
+            return jsonify({"error": "Sign-in option must be student or teacher"}), 400
+        portal = portal.strip().lower()
+
     user = User.query.filter_by(email=data.get("email").strip().lower()).first()
 
     if user and user.is_active and user.check_password(data.get("password")):
+        if portal == "teacher" and user.role not in ("teacher", "admin"):
+            if user.account_type == "teacher" and user.teacher_status == "pending":
+                return jsonify({
+                    "error": "Your teacher account is pending admin approval. Select Student to sign in for now, or wait for approval."
+                }), 403
+            if user.account_type == "teacher" and user.teacher_status == "rejected":
+                return jsonify({
+                    "error": "Your teacher access request was declined. Select Student to sign in or contact an admin."
+                }), 403
+            return jsonify({"error": "This account is registered as a Student. Select Student to sign in."}), 403
+        if portal == "student" and user.role in ("teacher", "admin"):
+            return jsonify({"error": "This account is registered as a Teacher/Admin. Select Teacher to sign in."}), 403
+
         refresh_cookie, csrf_token = create_refresh_session(user)
         response = jsonify({
             "message": "Signin successful",
@@ -587,7 +663,7 @@ def admin_users():
                 User.username.ilike(pattern),
             )
         )
-    if role_filter in ("user", "admin"):
+    if role_filter in ("user", "teacher", "admin"):
         query = query.filter(User.role == role_filter)
     if status_filter == "active":
         query = query.filter(User.is_active.is_(True))
@@ -618,12 +694,14 @@ def update_admin_user(user_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
         return jsonify({"error": "Provide a user status or role to update"}), 400
-    if set(data) - {"is_active", "role"}:
-        return jsonify({"error": "Only account status and role can be updated"}), 400
+    if set(data) - {"is_active", "role", "teacher_status"}:
+        return jsonify({"error": "Only account status, role, and teacher_status can be updated"}), 400
     if "is_active" in data and not isinstance(data["is_active"], bool):
         return jsonify({"error": "is_active must be a boolean"}), 400
-    if "role" in data and data["role"] not in {"user", "admin"}:
-        return jsonify({"error": "Role must be user or admin"}), 400
+    if "role" in data and data["role"] not in {"user", "teacher", "admin"}:
+        return jsonify({"error": "Role must be user, teacher, or admin"}), 400
+    if "teacher_status" in data and data["teacher_status"] not in {"approved", "rejected"}:
+        return jsonify({"error": "teacher_status must be approved or rejected"}), 400
     if "role" in data and not g.current_user.is_super_admin:
         return jsonify({"error": "Only the top-level admin can change account roles"}), 403
     if user.is_super_admin:
@@ -648,6 +726,19 @@ def update_admin_user(user_id):
         user.is_active = data["is_active"]
     if "role" in data:
         user.role = data["role"]
+        if data["role"] in ("teacher", "admin"):
+            user.account_type = "teacher"
+            user.teacher_status = "approved"
+        else:
+            user.account_type = "student"
+            user.teacher_status = "none"
+    if "teacher_status" in data:
+        user.account_type = "teacher"
+        user.teacher_status = data["teacher_status"]
+        if data["teacher_status"] == "approved" and user.role == "user":
+            user.role = "teacher"
+        elif data["teacher_status"] == "rejected" and user.role == "teacher":
+            user.role = "user"
     db.session.commit()
     return jsonify({"message": "User updated", "user": user.to_dict()})
 
