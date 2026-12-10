@@ -36,7 +36,13 @@ function getEmailSendErrorMessage(error) {
       : "Supabase's email limit has been reached. Wait before requesting another verification email.";
   }
   if (isEmailDeliveryError(error)) {
-    const detail = error?.message ? ` (${error.message})` : "";
+    const rawDetail =
+      error?.message && error.message.trim() !== "{}"
+        ? error.message.trim()
+        : error?.status
+          ? `HTTP ${error.status}`
+          : "";
+    const detail = rawDetail ? ` (${rawDetail})` : "";
     return `Supabase could not send the verification email${detail}. In Supabase Dashboard -> Authentication -> SMTP Settings, configure a working Custom SMTP sender for external emails or verify the recipient is an authorized Supabase project member.`;
   }
   return error?.message || "Unable to send the verification email. Please try again.";
