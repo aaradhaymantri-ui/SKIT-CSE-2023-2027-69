@@ -36,13 +36,23 @@ export async function signIn(email, password) {
 }
 
 async function authenticate(path, email, password) {
-  const response = await fetch(`${API_URL}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  const data = await response.json();
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+  } catch (err) {
+    if (/failed to fetch|network/i.test(err?.message || "")) {
+      throw new Error(
+        `Could not reach the EcoQuest backend server at ${API_URL}. Make sure the Flask backend is running on port 5000.`
+      );
+    }
+    throw err;
+  }
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.error || "Sign in failed.");
   }
