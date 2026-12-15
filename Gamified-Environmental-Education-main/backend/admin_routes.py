@@ -17,11 +17,13 @@ from sqlalchemy import func, or_
 
 from auth_helpers import require_authenticated_user
 from gamification_models import Badge, Challenge, ChallengeSubmission, EcoFactTip, UserBadge
-from models import User, db
+from gamification_service import calculate_user_streak
+from models import MissionCompletion, User, db
 from quiz_models import (
     AnswerOption,
     Category,
     Level,
+    QuizAttempt,
     QuizQuestion,
     QuizQuestionResult,
     UserLevelProgress,
@@ -890,24 +892,53 @@ def _build_backup_snapshot():
             prog_by_user.setdefault(prog.user_id, []).append(prog.level.level_number)
 
     badges_by_user = {}
-    for ub in UserBadge.query.all():
+    earned_badges_by_user = {}
+    for ub in UserBadge.query.order_by(UserBadge.badge_id).all():
         if ub.badge:
             badges_by_user.setdefault(ub.user_id, []).append(ub.badge.code)
+            earned_badges_by_user.setdefault(ub.user_id, []).append({
+                "code": ub.badge.code,
+                "awardedAt": ub.awarded_at.isoformat() if ub.awarded_at else None,
+            })
+
+    streak_dates_by_user = {}
+    for user_id, completed_at in db.session.query(MissionCompletion.user_id, MissionCompletion.completed_at).all():
+        if completed_at is not None:
+            streak_dates_by_user.setdefault(user_id, set()).add(completed_at.date().isoformat())
+    for user_id, created_at in db.session.query(QuizAttempt.user_id, QuizAttempt.created_at).filter_by(is_daily=True).all():
+        if created_at is not None:
+            streak_dates_by_user.setdefault(user_id, set()).add(created_at.date().isoformat())
+
+    user_records = []
+    active_streaks_count = 0
+    for u in users:
+        streak = calculate_user_streak(u.id)
+        if streak > 0:
+            active_streaks_count += 1
+        user_records.append({
+            "email": u.email,
+            "name": u.name,
+            "xp": u.xp or 0,
+            "ecoCoins": u.eco_coins or 0,
+            "streak": streak,
+            "streakActivityDates": sorted(streak_dates_by_user.get(u.id, set())),
+            "passedLevels": sorted(prog_by_user.get(u.id, [])),
+            "badgeCodes": sorted(badges_by_user.get(u.id, [])),
+            "earnedBadges": sorted(earned_badges_by_user.get(u.id, []), key=lambda b: b["code"]),
+        })
 
     return {
         "schemaVersion": BACKUP_SCHEMA_VERSION,
         "exportedAt": datetime.now(timezone.utc).isoformat(),
-        "users": [
-            {
-                "email": u.email,
-                "name": u.name,
-                "xp": u.xp or 0,
-                "ecoCoins": u.eco_coins or 0,
-                "passedLevels": sorted(prog_by_user.get(u.id, [])),
-                "badgeCodes": sorted(badges_by_user.get(u.id, [])),
-            }
-            for u in users
-        ],
+        "gamificationSummary": {
+            "includedFields": ["xp", "ecoCoins", "badges", "streaks", "passedLevels", "challenges", "factsTips"],
+            "totalUsers": len(user_records),
+            "totalXp": sum(r["xp"] for r in user_records),
+            "totalEcoCoins": sum(r["ecoCoins"] for r in user_records),
+            "totalBadgesAwarded": sum(len(r["badgeCodes"]) for r in user_records),
+            "activeStreaksCount": active_streaks_count,
+        },
+        "users": user_records,
         "categories": [c.to_dict() for c in Category.query.order_by(Category.id).all()],
         "badges": [b.to_dict() for b in Badge.query.order_by(Badge.id).all()],
         "challenges": [c.to_dict() for c in Challenge.query.order_by(Challenge.id).all()],
@@ -1026,6 +1057,38 @@ BACKUP_MODEL_MATRIX = [
 ]
 
 
+GAMIFICATION_BACKUP_FIELDS = [
+    {
+        "key": "xp",
+        "label": "Experience Points (XP)",
+        "sources": ["users.xp", "reward_transactions.xp_delta"],
+        "snapshotField": "users[].xp",
+        "restorePolicy": "merge keeps max(current, backup); overwrite replaces balance",
+    },
+    {
+        "key": "ecoCoins",
+        "label": "Eco Coins",
+        "sources": ["users.eco_coins", "reward_transactions.coin_delta"],
+        "snapshotField": "users[].ecoCoins",
+        "restorePolicy": "merge keeps max(current, backup); overwrite replaces balance",
+    },
+    {
+        "key": "badges",
+        "label": "Achievement Badges",
+        "sources": ["badges", "user_badges.badge_id", "user_badges.awarded_at"],
+        "snapshotField": "users[].badgeCodes + users[].earnedBadges + badges[]",
+        "restorePolicy": "idempotent award by badge code without duplicates",
+    },
+    {
+        "key": "streaks",
+        "label": "Daily Eco Streaks",
+        "sources": ["mission_completion.completed_at", "quiz_attempts.created_at (is_daily=True)"],
+        "snapshotField": "users[].streak + users[].streakActivityDates",
+        "restorePolicy": "derived from persisted mission and daily-quiz activity dates",
+    },
+]
+
+
 @admin_bp.get("/admin/backup/schema")
 @require_admin_user
 def admin_backup_schema_review():
@@ -1051,6 +1114,7 @@ def admin_backup_schema_review():
                 "backup_code_hash",
                 "auth_session.*",
             ],
+            "gamificationBackupFields": GAMIFICATION_BACKUP_FIELDS,
             "models": models,
         }
     )

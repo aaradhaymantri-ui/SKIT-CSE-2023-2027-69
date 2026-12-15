@@ -11,8 +11,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite://")
 from app import app, create_access_token, db
 from admin_routes import BACKUP_SCHEMA_VERSION, decrypt_backup_payload
 from gamification_models import Badge, Challenge, EcoFactTip, UserBadge
-from models import User
-from quiz_models import AnswerOption, Category, Level, QuizQuestion, UserLevelProgress
+from models import Mission, MissionCompletion, User
+from quiz_models import AnswerOption, Category, Level, QuizAttempt, QuizQuestion, UserLevelProgress
 from seed_quiz import seed_all
 
 
@@ -369,6 +369,73 @@ class AdminAndSecurityFeatureTests(unittest.TestCase):
         legacy_envelope = {k: v for k, v in envelope.items() if k not in {"checksum", "schemaVersion"}}
         legacy_snapshot = decrypt_backup_payload(legacy_envelope, passphrase="verify-passphrase")
         self.assertIn("users", legacy_snapshot)
+
+    def test_gamification_backup_includes_xp_coins_badges_and_streaks(self):
+        a_headers = self._auth(self.admin_id)
+        with app.app_context():
+            alice = db.session.get(User, self.alice_id)
+            badge = Badge.query.filter_by(code="B01").one()
+            db.session.add(UserBadge(user_id=alice.id, badge_id=badge.id))
+            mission = Mission(
+                title="Carry Cloth Bag",
+                description="Use a cloth bag today",
+                frequency="daily",
+                points=40,
+                class_name="8A",
+                created_by=self.admin_id,
+            )
+            db.session.add(mission)
+            db.session.flush()
+            db.session.add(
+                MissionCompletion(
+                    mission_id=mission.id,
+                    user_id=alice.id,
+                    period_key="2026-12-15",
+                    reflection="Carried my cloth bag for groceries.",
+                    points_earned=40,
+                )
+            )
+            db.session.add(
+                QuizAttempt(
+                    user_id=alice.id,
+                    category="daily-quiz",
+                    total=10,
+                    correct=8,
+                    score_percentage=80,
+                    passed=True,
+                    is_daily=True,
+                    points_earned=80,
+                    xp_earned=110,
+                    coins_earned=26,
+                )
+            )
+            db.session.commit()
+
+        schema_res = self.client.get("/admin/backup/schema", headers=a_headers)
+        self.assertEqual(schema_res.status_code, 200)
+        g_fields = {item["key"] for item in schema_res.get_json()["gamificationBackupFields"]}
+        self.assertEqual(g_fields, {"xp", "ecoCoins", "badges", "streaks"})
+
+        exp_res = self.client.post(
+            "/admin/backup/export",
+            headers=a_headers,
+            json={"passphrase": "gamification-backup-key"},
+        )
+        self.assertEqual(exp_res.status_code, 200)
+        snapshot = decrypt_backup_payload(exp_res.get_json(), passphrase="gamification-backup-key")
+        self.assertEqual(
+            set(snapshot["gamificationSummary"]["includedFields"]),
+            {"xp", "ecoCoins", "badges", "streaks", "passedLevels", "challenges", "factsTips"},
+        )
+        self.assertGreaterEqual(snapshot["gamificationSummary"]["activeStreaksCount"], 1)
+
+        alice_row = next(u for u in snapshot["users"] if u["email"] == "alice@eco.test")
+        self.assertEqual(alice_row["xp"], 200)
+        self.assertEqual(alice_row["ecoCoins"], 40)
+        self.assertIn("B01", alice_row["badgeCodes"])
+        self.assertTrue(any(b["code"] == "B01" for b in alice_row["earnedBadges"]))
+        self.assertGreaterEqual(alice_row["streak"], 1)
+        self.assertTrue(len(alice_row["streakActivityDates"]) >= 1)
 
 
 if __name__ == "__main__":
