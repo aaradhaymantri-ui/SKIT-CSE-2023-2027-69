@@ -30,6 +30,8 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
   const [restoreParseError, setRestoreParseError] = useState("");
   const [restorePassphrase, setRestorePassphrase] = useState("");
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifiedPreview, setVerifiedPreview] = useState(null);
   const [restoring, setRestoring] = useState(false);
 
   // CSV / JSON progress import state
@@ -39,20 +41,6 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
 
   // Shared result summary
   const [summary, setSummary] = useState(null);
-  const [schemaInfo, setSchemaInfo] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    authFetch(`${API_URL}/admin/backup/schema`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data) setSchemaInfo(data);
-      })
-      .catch(() => {
-        // Non-blocking schema metadata fetch
-      });
-    return () => { cancelled = true; };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -121,6 +109,7 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
     setRestoreFile(file);
     setRestorePreview(null);
     setRestoreParseError("");
+    setVerifiedPreview(null);
     setSummary(null);
     if (!file) return;
 
@@ -142,6 +131,34 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
       });
     } catch {
       setRestoreParseError("Could not parse JSON file. Select a valid .json encrypted backup.");
+    }
+  };
+
+  const handleVerifyBackup = async () => {
+    if (!restoreFile || restoreParseError) return;
+    onStatus({ error: "", message: "" });
+    setVerifiedPreview(null);
+    setVerifying(true);
+    try {
+      const text = await restoreFile.text();
+      const backup = JSON.parse(text);
+      const res = await authFetch(`${API_URL}/admin/backup/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backup,
+          mode: importMode,
+          ...(restorePassphrase.trim() ? { passphrase: restorePassphrase.trim() } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Backup verification failed.");
+      setVerifiedPreview(data);
+      onStatus({ message: data.message || "Backup verified cleanly (dry run, no changes applied)." });
+    } catch (err) {
+      onStatus({ error: err.message });
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -382,6 +399,7 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
                   value={importMode}
                   onChange={(e) => {
                     setImportMode(e.target.value);
+                    setVerifiedPreview(null);
                     if (e.target.value !== "overwrite") setConfirmOverwrite(false);
                   }}
                   className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"
@@ -399,7 +417,10 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
                   type="password"
                   placeholder="Enter backup passphrase"
                   value={restorePassphrase}
-                  onChange={(e) => setRestorePassphrase(e.target.value)}
+                  onChange={(e) => {
+                    setRestorePassphrase(e.target.value);
+                    setVerifiedPreview(null);
+                  }}
                   className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"
                 />
               </div>
@@ -419,13 +440,23 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
               </label>
             )}
 
-            <button
-              type="submit"
-              disabled={!restoreFile || !!restoreParseError || restoring || (importMode === "overwrite" && !confirmOverwrite)}
-              className="rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-40"
-            >
-              {restoring ? "Verifying & Restoring…" : "Restore Encrypted Backup"}
-            </button>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={!restoreFile || !!restoreParseError || verifying || restoring}
+                onClick={handleVerifyBackup}
+                className="rounded-lg border border-sky-600 bg-sky-900/50 px-4 py-2.5 text-sm font-semibold text-sky-200 hover:bg-sky-900 disabled:opacity-40"
+              >
+                {verifying ? "Verifying Envelope…" : "Verify & Preview (Dry Run)"}
+              </button>
+              <button
+                type="submit"
+                disabled={!restoreFile || !!restoreParseError || restoring || verifying || (importMode === "overwrite" && !confirmOverwrite)}
+                className="rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-40"
+              >
+                {restoring ? "Verifying & Restoring…" : "Restore Encrypted Backup"}
+              </button>
+            </div>
           </form>
 
           <aside className="lg:col-span-2 rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-3">
@@ -465,6 +496,21 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
                   </dd>
                 </div>
               </dl>
+            )}
+
+            {verifiedPreview?.preview && (
+              <div className="mt-3 rounded-lg border border-emerald-700/70 bg-emerald-950/40 p-3 text-xs space-y-1.5">
+                <p className="font-bold text-emerald-300">✅ Decryption &amp; Integrity Verified</p>
+                <p className="text-slate-200">
+                  Records: {verifiedPreview.preview.totalRecords} · Matched users: {verifiedPreview.preview.matchedUsers} · Unknown skipped: {verifiedPreview.preview.unmatchedUsers}
+                </p>
+                <p className="text-slate-300">
+                  XP changes in <span className="font-semibold">{verifiedPreview.mode}</span> mode: {verifiedPreview.preview.xpChanges}
+                </p>
+                <p className="text-slate-400">
+                  Catalog items: {verifiedPreview.preview.catalogCounts?.categories || 0} categories, {verifiedPreview.preview.catalogCounts?.badges || 0} badges, {verifiedPreview.preview.catalogCounts?.challenges || 0} challenges
+                </p>
+              </div>
             )}
           </aside>
         </div>

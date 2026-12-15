@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -32,10 +33,12 @@ class AdminAndSecurityFeatureTests(unittest.TestCase):
             db.drop_all()
             db.create_all()
             self.admin = self._make_user("admin@eco.test", "admin", "admin", xp=500, coins=100, is_super_admin=True)
+            self.teacher = self._make_user("teacher@eco.test", "teacher", "teacher", xp=0, coins=0, is_active=True)
             self.alice = self._make_user("alice@eco.test", "alice", "user", xp=200, coins=40, is_active=True)
             self.bob = self._make_user("bob@eco.test", "bob", "user", xp=50, coins=10, is_active=False)
             db.session.commit()
             self.admin_id = self.admin.id
+            self.teacher_id = self.teacher.id
             self.alice_id = self.alice.id
             self.bob_id = self.bob.id
             seed_all()
@@ -436,6 +439,86 @@ class AdminAndSecurityFeatureTests(unittest.TestCase):
         self.assertTrue(any(b["code"] == "B01" for b in alice_row["earnedBadges"]))
         self.assertGreaterEqual(alice_row["streak"], 1)
         self.assertTrue(len(alice_row["streakActivityDates"]) >= 1)
+
+    def test_backup_dry_run_verify_tamper_checks_and_teacher_access_denied(self):
+        a_headers = self._auth(self.admin_id)
+        t_headers = self._auth(self.teacher_id)
+        u_headers = self._auth(self.alice_id)
+
+        # Teachers and students must be denied backup/import admin endpoints
+        for headers in (u_headers, t_headers):
+            self.assertEqual(self.client.get("/admin/backup/schema", headers=headers).status_code, 403)
+            self.assertEqual(self.client.post("/admin/backup/export", headers=headers).status_code, 403)
+            self.assertEqual(self.client.post("/admin/backup/verify", headers=headers, json={}).status_code, 403)
+            self.assertEqual(self.client.post("/admin/backup/restore", headers=headers, json={}).status_code, 403)
+            self.assertEqual(self.client.post("/admin/progress/import", headers=headers, json={"records": []}).status_code, 403)
+
+        # Short passphrase (<8 chars) rejected on export
+        short_pw = self.client.post("/admin/backup/export", headers=a_headers, json={"passphrase": "short"})
+        self.assertEqual(short_pw.status_code, 400)
+
+        exp_res = self.client.post(
+            "/admin/backup/export",
+            headers=a_headers,
+            json={"passphrase": "dryrun-passphrase"},
+        )
+        self.assertEqual(exp_res.status_code, 200)
+        envelope = exp_res.get_json()
+
+        # Mutate Alice's XP locally, then dry-run verify in overwrite mode -> must report change WITHOUT writing DB
+        with app.app_context():
+            alice = db.session.get(User, self.alice_id)
+            alice.xp = 999
+            db.session.commit()
+
+        verify_res = self.client.post(
+            "/admin/backup/verify",
+            headers=a_headers,
+            json={"backup": envelope, "passphrase": "dryrun-passphrase", "mode": "overwrite"},
+        )
+        self.assertEqual(verify_res.status_code, 200)
+        v_data = verify_res.get_json()
+        self.assertTrue(v_data["verified"])
+        self.assertEqual(v_data["preview"]["matchedUsers"], 4)
+        self.assertEqual(v_data["preview"]["unmatchedUsers"], 0)
+        self.assertEqual(v_data["preview"]["xpChanges"], 1)
+        self.assertGreaterEqual(v_data["preview"]["catalogCounts"]["categories"], 1)
+
+        with app.app_context():
+            self.assertEqual(db.session.get(User, self.alice_id).xp, 999)
+
+        # Ciphertext bit-flip, nonce tamper, invalid salt length, and invalid format are rejected cleanly
+        raw_ct = bytearray(base64.urlsafe_b64decode(envelope["ciphertext"].encode("ascii")))
+        raw_ct[0] ^= 0xFF
+        bad_ct = {**envelope, "ciphertext": base64.urlsafe_b64encode(bytes(raw_ct)).decode("ascii")}
+        self.assertEqual(
+            self.client.post(
+                "/admin/backup/verify",
+                headers=a_headers,
+                json={"backup": bad_ct, "passphrase": "dryrun-passphrase"},
+            ).status_code,
+            400,
+        )
+
+        bad_salt = {**envelope, "salt": base64.urlsafe_b64encode(b"short-salt").decode("ascii")}
+        self.assertEqual(
+            self.client.post(
+                "/admin/backup/verify",
+                headers=a_headers,
+                json={"backup": bad_salt, "passphrase": "dryrun-passphrase"},
+            ).status_code,
+            400,
+        )
+
+        bad_fmt = {**envelope, "format": "unknown-format"}
+        self.assertEqual(
+            self.client.post(
+                "/admin/backup/verify",
+                headers=a_headers,
+                json={"backup": bad_fmt, "passphrase": "dryrun-passphrase"},
+            ).status_code,
+            400,
+        )
 
 
 if __name__ == "__main__":

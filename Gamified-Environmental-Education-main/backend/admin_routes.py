@@ -113,12 +113,18 @@ def decrypt_backup_payload(envelope, passphrase=None):
     if not isinstance(schema_version, int) or isinstance(schema_version, bool) or not (1 <= schema_version <= BACKUP_SCHEMA_VERSION):
         raise ValueError("Unsupported backup schema version")
     secret = _resolve_backup_secret(passphrase)
+    for field in ("salt", "nonce", "ciphertext"):
+        if not isinstance(envelope.get(field), str) or not envelope.get(field):
+            raise ValueError("Malformed encrypted backup payload")
     try:
         salt = base64.urlsafe_b64decode(envelope["salt"].encode("ascii"))
         nonce = base64.urlsafe_b64decode(envelope["nonce"].encode("ascii"))
         ciphertext = base64.urlsafe_b64decode(envelope["ciphertext"].encode("ascii"))
     except (KeyError, ValueError, TypeError) as exc:
         raise ValueError("Malformed encrypted backup payload") from exc
+
+    if len(salt) != 16 or len(nonce) != 12 or not ciphertext:
+        raise ValueError("Malformed encrypted backup payload")
 
     key = _derive_backup_key(secret, salt)
     try:
@@ -135,9 +141,12 @@ def decrypt_backup_payload(envelope, passphrase=None):
             raise ValueError("Backup integrity checksum mismatch")
 
     try:
-        return json.loads(plaintext.decode("utf-8"))
+        snapshot = json.loads(plaintext.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
         raise ValueError("Invalid backup passphrase or corrupted backup") from exc
+    if not isinstance(snapshot, dict):
+        raise ValueError("Corrupted backup snapshot structure")
+    return snapshot
 
 
 def _question_admin_dict(q):
@@ -959,6 +968,75 @@ def admin_export_encrypted_backup():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(envelope)
+
+
+def _inspect_backup_restore(snapshot, mode="merge"):
+    if mode not in ("merge", "overwrite"):
+        raise ValueError("Mode must be merge or overwrite")
+    raw_users = snapshot.get("users")
+    if raw_users is None:
+        raw_users = []
+    if not isinstance(raw_users, list):
+        raise ValueError("Backup snapshot users field must be a list")
+
+    matched_users = 0
+    unmatched_emails = []
+    xp_changes = 0
+    invalid_records = 0
+
+    for rec in raw_users:
+        if not isinstance(rec, dict) or not isinstance(rec.get("email"), str) or not rec["email"].strip():
+            invalid_records += 1
+            continue
+        email = rec["email"].strip().lower()
+        user = User.query.filter(func.lower(User.email) == email).first()
+        if not user:
+            unmatched_emails.append(email)
+            continue
+        matched_users += 1
+        rec_xp = _non_negative_int(rec.get("xp"), user.xp or 0)
+        target_xp = rec_xp if mode == "overwrite" else max(user.xp or 0, rec_xp)
+        if target_xp != (user.xp or 0):
+            xp_changes += 1
+
+    return {
+        "schemaVersion": snapshot.get("schemaVersion", 1),
+        "exportedAt": snapshot.get("exportedAt"),
+        "mode": mode,
+        "preview": {
+            "totalRecords": len(raw_users),
+            "matchedUsers": matched_users,
+            "unmatchedUsers": len(unmatched_emails),
+            "unmatchedSample": unmatched_emails[:10],
+            "invalidRecords": invalid_records,
+            "xpChanges": xp_changes,
+            "catalogCounts": {
+                "categories": len(snapshot.get("categories") or []),
+                "badges": len(snapshot.get("badges") or []),
+                "challenges": len(snapshot.get("challenges") or []),
+                "factsTips": len(snapshot.get("factsTips") or []),
+            },
+        },
+    }
+
+
+@admin_bp.post("/admin/backup/verify")
+@require_admin_user
+def admin_verify_encrypted_backup():
+    data = request.get_json(silent=True) or {}
+    envelope = data.get("backup", data)
+    passphrase = data.get("passphrase")
+    mode = (data.get("mode") or "merge").strip().lower()
+    try:
+        snapshot = decrypt_backup_payload(envelope, passphrase=passphrase)
+        inspection = _inspect_backup_restore(snapshot, mode=mode)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({
+        "verified": True,
+        "message": "Encrypted backup verified (AES-256-GCM tag and SHA-256 checksum valid; no changes applied).",
+        **inspection,
+    })
 
 
 @admin_bp.post("/admin/backup/restore")
