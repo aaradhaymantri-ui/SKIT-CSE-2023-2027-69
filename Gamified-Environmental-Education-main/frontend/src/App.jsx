@@ -21,6 +21,7 @@ import Deck from "./pages/Deck";
 import Games from "./pages/GameLayout";
 import Landing from "./pages/Landing";
 import AdminPanel from "./pages/AdminPanel";
+import AdminBackupPage from "./pages/AdminBackupPage";
 import TeacherDashboard from "./pages/TeacherDashboard";
 import ClassDashboard from "./pages/ClassDashboard";
 import CustomGameCreator from "./pages/CustomGameCreator";
@@ -130,6 +131,7 @@ function App() {
                 <Route path="/custom-games/:gameId" element={<ProtectedRoute><CustomGamePlay /></ProtectedRoute>} />
                 <Route path="/admin/login" element={<Navigate to="/signin" replace />} />
                 <Route path="/admin" element={<ProtectedRoute adminOnly><AdminPanel /></ProtectedRoute>} />
+                <Route path="/admin/backup" element={<ProtectedRoute adminOnly><AdminBackupPage /></ProtectedRoute>} />
                 <Route path="/teacher-dashboard" element={<ProtectedRoute educatorOnly><TeacherDashboard /></ProtectedRoute>} />
                 <Route path="/class-dashboard" element={<ProtectedRoute educatorOnly><ClassDashboard /></ProtectedRoute>} />
                 <Route path="/game-creator" element={<ProtectedRoute educatorOnly><CustomGameCreator /></ProtectedRoute>} />
