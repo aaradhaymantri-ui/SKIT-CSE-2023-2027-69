@@ -9,6 +9,7 @@ from PIL import Image
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
 from app import app, create_access_token, db
+from admin_routes import BACKUP_SCHEMA_VERSION, decrypt_backup_payload
 from gamification_models import Badge, Challenge, EcoFactTip, UserBadge
 from models import User
 from quiz_models import AnswerOption, Category, Level, QuizQuestion, UserLevelProgress
@@ -312,6 +313,62 @@ class AdminAndSecurityFeatureTests(unittest.TestCase):
             self.assertEqual(alice.eco_coins, 90)
             self.assertEqual(UserBadge.query.filter_by(user_id=self.alice_id).count(), 2)
             self.assertEqual(UserLevelProgress.query.filter_by(user_id=self.alice_id, passed=True).count(), 2)
+
+    def test_backup_schema_review_checksum_and_secret_exclusions(self):
+        a_headers = self._auth(self.admin_id)
+        u_headers = self._auth(self.alice_id)
+
+        self.assertEqual(self.client.get("/admin/backup/schema", headers=u_headers).status_code, 403)
+        schema_res = self.client.get("/admin/backup/schema", headers=a_headers)
+        self.assertEqual(schema_res.status_code, 200)
+        schema_data = schema_res.get_json()
+        self.assertEqual(schema_data["schemaVersion"], BACKUP_SCHEMA_VERSION)
+        self.assertEqual(schema_data["format"], "ecoquest-encrypted-backup-v1")
+        self.assertEqual(len(schema_data["models"]), 19)
+        model_names = {m["model"] for m in schema_data["models"]}
+        self.assertTrue({"User", "Mission", "QuizQuestion", "UserLevelProgress", "RewardTransaction", "CustomGame"}.issubset(model_names))
+        self.assertIn("password_hash", schema_data["sensitiveFieldsExcluded"])
+
+        exp_res = self.client.post(
+            "/admin/backup/export",
+            headers=a_headers,
+            json={"passphrase": "verify-passphrase"},
+        )
+        self.assertEqual(exp_res.status_code, 200)
+        envelope = exp_res.get_json()
+        self.assertEqual(envelope["schemaVersion"], BACKUP_SCHEMA_VERSION)
+        self.assertEqual(len(envelope["checksum"]), 64)
+
+        snapshot = decrypt_backup_payload(envelope, passphrase="verify-passphrase")
+        self.assertEqual(snapshot["schemaVersion"], BACKUP_SCHEMA_VERSION)
+        snapshot_json = json.dumps(snapshot)
+        self.assertNotIn("password_hash", snapshot_json)
+        self.assertNotIn("recovery_answer_hash", snapshot_json)
+        self.assertNotIn("backup_code_hash", snapshot_json)
+
+        # Tampered checksum is rejected
+        tampered = {**envelope, "checksum": "0" * 64}
+        bad_checksum = self.client.post(
+            "/admin/backup/restore",
+            headers=a_headers,
+            json={"backup": tampered, "passphrase": "verify-passphrase"},
+        )
+        self.assertEqual(bad_checksum.status_code, 400)
+        self.assertIn("checksum", bad_checksum.get_json()["error"].lower())
+
+        # Unsupported schemaVersion is rejected
+        bad_version = {**envelope, "schemaVersion": 999}
+        bad_ver_res = self.client.post(
+            "/admin/backup/restore",
+            headers=a_headers,
+            json={"backup": bad_version, "passphrase": "verify-passphrase"},
+        )
+        self.assertEqual(bad_ver_res.status_code, 400)
+
+        # Legacy envelope without checksum field still decrypts cleanly
+        legacy_envelope = {k: v for k, v in envelope.items() if k not in {"checksum", "schemaVersion"}}
+        legacy_snapshot = decrypt_backup_payload(legacy_envelope, passphrase="verify-passphrase")
+        self.assertIn("users", legacy_snapshot)
 
 
 if __name__ == "__main__":

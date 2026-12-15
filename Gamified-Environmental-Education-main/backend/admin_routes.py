@@ -2,6 +2,8 @@ import base64
 import csv
 from datetime import datetime, timezone
 from functools import wraps
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -29,6 +31,7 @@ admin_bp = Blueprint("admin", __name__)
 
 BACKUP_FORMAT = "ecoquest-encrypted-backup-v1"
 BACKUP_ALGORITHM = "PBKDF2-HMAC-SHA256+AES-256-GCM"
+BACKUP_SCHEMA_VERSION = 1
 PBKDF2_ITERATIONS = 100_000
 
 
@@ -86,10 +89,13 @@ def encrypt_backup_payload(payload, passphrase=None):
     nonce = os.urandom(12)
     key = _derive_backup_key(secret, salt)
     plaintext = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    checksum = hashlib.sha256(plaintext).hexdigest()
     ciphertext = AESGCM(key).encrypt(nonce, plaintext, BACKUP_FORMAT.encode("utf-8"))
     return {
         "format": BACKUP_FORMAT,
+        "schemaVersion": BACKUP_SCHEMA_VERSION,
         "algorithm": BACKUP_ALGORITHM,
+        "checksum": checksum,
         "salt": base64.urlsafe_b64encode(salt).decode("ascii"),
         "nonce": base64.urlsafe_b64encode(nonce).decode("ascii"),
         "ciphertext": base64.urlsafe_b64encode(ciphertext).decode("ascii"),
@@ -101,6 +107,9 @@ def decrypt_backup_payload(envelope, passphrase=None):
     """Decrypt and authenticate an encrypted backup envelope."""
     if not isinstance(envelope, dict) or envelope.get("format") != BACKUP_FORMAT:
         raise ValueError("Unsupported backup format")
+    schema_version = envelope.get("schemaVersion", 1)
+    if not isinstance(schema_version, int) or isinstance(schema_version, bool) or not (1 <= schema_version <= BACKUP_SCHEMA_VERSION):
+        raise ValueError("Unsupported backup schema version")
     secret = _resolve_backup_secret(passphrase)
     try:
         salt = base64.urlsafe_b64decode(envelope["salt"].encode("ascii"))
@@ -112,8 +121,20 @@ def decrypt_backup_payload(envelope, passphrase=None):
     key = _derive_backup_key(secret, salt)
     try:
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, BACKUP_FORMAT.encode("utf-8"))
+    except InvalidTag as exc:
+        raise ValueError("Invalid backup passphrase or corrupted backup") from exc
+
+    expected_checksum = envelope.get("checksum")
+    if expected_checksum is not None:
+        if not isinstance(expected_checksum, str):
+            raise ValueError("Malformed backup checksum")
+        actual_checksum = hashlib.sha256(plaintext).hexdigest()
+        if not hmac.compare_digest(actual_checksum, expected_checksum):
+            raise ValueError("Backup integrity checksum mismatch")
+
+    try:
         return json.loads(plaintext.decode("utf-8"))
-    except (InvalidTag, ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError) as exc:
         raise ValueError("Invalid backup passphrase or corrupted backup") from exc
 
 
@@ -874,6 +895,7 @@ def _build_backup_snapshot():
             badges_by_user.setdefault(ub.user_id, []).append(ub.badge.code)
 
     return {
+        "schemaVersion": BACKUP_SCHEMA_VERSION,
         "exportedAt": datetime.now(timezone.utc).isoformat(),
         "users": [
             {
@@ -979,3 +1001,56 @@ def admin_import_progress():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify({"message": "Progress import completed", **summary})
+
+
+BACKUP_MODEL_MATRIX = [
+    ("User", "users", "models", "partial", "Exports email, name, xp, ecoCoins; non-secret profile fields planned; secret hashes excluded"),
+    ("Mission", "mission", "models", "planned", "Educator/admin mission definitions queued for full backup integration"),
+    ("MissionCompletion", "mission_completion", "models", "planned", "Student mission completion history queued for full backup integration"),
+    ("AuthSession", "auth_session", "models", "excluded_security", "Ephemeral auth tokens excluded by security policy"),
+    ("Category", "quiz_categories", "quiz_models", "covered", "Full category catalog exported via to_dict()"),
+    ("Level", "quiz_levels", "quiz_models", "planned", "Level definitions queued for full backup integration"),
+    ("QuizQuestion", "quiz_questions", "quiz_models", "planned", "Question bank queued for full backup integration"),
+    ("AnswerOption", "quiz_answer_options", "quiz_models", "planned", "Question answer options queued for full backup integration"),
+    ("UserLevelProgress", "user_level_progress", "quiz_models", "partial", "Exports passed level numbers; best_score, attempts_count, passed_at planned"),
+    ("QuizSession", "quiz_sessions", "quiz_models", "excluded_ephemeral", "In-flight quiz session state excluded"),
+    ("QuizAttempt", "quiz_attempts", "quiz_models", "planned", "Historical quiz attempts queued for full backup integration"),
+    ("QuizQuestionResult", "quiz_question_results", "quiz_models", "planned", "Per-question attempt analytics queued for full backup integration"),
+    ("Badge", "badges", "gamification_models", "covered", "Full badge catalog exported via to_dict()"),
+    ("UserBadge", "user_badges", "gamification_models", "covered", "Exports earned badge codes per user"),
+    ("Challenge", "challenges", "gamification_models", "covered", "Full challenge catalog exported via to_dict()"),
+    ("ChallengeSubmission", "challenge_submissions", "gamification_models", "planned", "Challenge submissions queued for full backup integration"),
+    ("EcoFactTip", "eco_facts_tips", "gamification_models", "covered", "Full facts/tips catalog exported via to_dict()"),
+    ("RewardTransaction", "reward_transactions", "gamification_models", "planned", "XP/Eco Coin ledger and restore audit entries queued for S5 completion"),
+    ("CustomGame", "custom_games", "gamification_models", "planned", "Educator custom game definitions queued for full backup integration"),
+]
+
+
+@admin_bp.get("/admin/backup/schema")
+@require_admin_user
+def admin_backup_schema_review():
+    """Return the reviewed backup envelope spec and database model coverage inventory."""
+    models = [
+        {
+            "model": model,
+            "table": table,
+            "module": module,
+            "status": status,
+            "notes": notes,
+        }
+        for model, table, module, status, notes in BACKUP_MODEL_MATRIX
+    ]
+    return jsonify(
+        {
+            "format": BACKUP_FORMAT,
+            "algorithm": BACKUP_ALGORITHM,
+            "schemaVersion": BACKUP_SCHEMA_VERSION,
+            "sensitiveFieldsExcluded": [
+                "password_hash",
+                "recovery_answer_hash",
+                "backup_code_hash",
+                "auth_session.*",
+            ],
+            "models": models,
+        }
+    )
