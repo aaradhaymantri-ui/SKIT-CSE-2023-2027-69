@@ -39,6 +39,20 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
 
   // Shared result summary
   const [summary, setSummary] = useState(null);
+  const [schemaInfo, setSchemaInfo] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    authFetch(`${API_URL}/admin/backup/schema`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setSchemaInfo(data);
+      })
+      .catch(() => {
+        // Non-blocking schema metadata fetch
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -586,6 +600,30 @@ export default function AdminBackupImport({ onStatus, onDataChanged }) {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {schemaInfo?.gamificationBackupFields?.length > 0 && (
+        <div className="md:col-span-2 rounded-xl border border-slate-700 bg-slate-900/80 p-4 text-xs text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm font-bold text-emerald-300">
+              Gamification Data Included in Backups (Schema v{schemaInfo.schemaVersion})
+            </h4>
+            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-sky-300">
+              {schemaInfo.algorithm}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {schemaInfo.gamificationBackupFields.map((field) => (
+              <div key={field.key} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                <div className="font-semibold text-white">{field.label}</div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  Sources: {(field.sources || []).join(", ")}
+                </div>
+                <div className="mt-1 text-[11px] text-emerald-300">{field.restorePolicy}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
