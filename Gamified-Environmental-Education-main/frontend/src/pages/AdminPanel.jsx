@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import AdminBackupImport from "../components/AdminBackupImport";
 import AdminContentManager from "../components/AdminContentManager";
 import AnimatedBackground from "../components/AnimatedBackground.jsx";
@@ -424,7 +424,20 @@ export default function AdminPanel() {
         ) : tab === "content" ? (
           <AdminContentManager onStatus={handleChildStatus} />
         ) : (
-          <AdminBackupImport onStatus={handleChildStatus} onDataChanged={loadAll} />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3">
+              <p className="text-xs text-slate-300">
+                Dedicated Backup &amp; Restore Center is also available as a standalone screen.
+              </p>
+              <Link
+                to="/admin/backup"
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                Open Dedicated Backup Screen →
+              </Link>
+            </div>
+            <AdminBackupImport onStatus={handleChildStatus} onDataChanged={loadAll} />
+          </div>
         )}
       </div>
     </div>
