@@ -4,9 +4,9 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 
 ## Automated test run
 
-**Latest recorded run:** 2026-12-10
+**Latest recorded run:** 2026-12-15
 **Command (run from `backend`):** `python -m unittest discover -s tests -v`  
-**Result:** 53 passed, 0 failed
+**Result:** 58 passed, 0 failed
 **Evidence:** `backend/tests/test_security.py`, `backend/tests/test_quiz.py`, `backend/tests/test_quiz_history.py`, `backend/tests/test_form3a_features.py`, `backend/tests/test_admin_and_security_features.py`, `backend/tests/test_educator_features.py`
 
 | Automated coverage | Result |
@@ -39,6 +39,8 @@ Use this checklist to record what has actually been verified. Mark a case **Pass
 | Admin user search, filter, sort, and frequently-incorrect question analytics | Pass |
 | Progress import (CSV/JSON) and AES-256-GCM encrypted backup export/restore | Pass |
 | Teacher Dashboard, Class Dashboard, and Custom Game Creator require admin role and hide answers from players | Pass |
+| Student/Teacher portal onboarding (access code vs pending admin approval) and educator role isolation | Pass |
+| S5 backup schema inspection, SHA-256 checksum, dry-run `/admin/backup/verify`, tamper rejection, and teacher-role denial on backup routes | Pass |
 
 ## Manual/browser checks
 
@@ -64,6 +66,7 @@ M1–M7 below are historical observations from 2026-10-09, before the role and r
 | 2026-10-22 | Development run | Working tree | 32 passed, 0 failed | None recorded | Account-role migration, OTP-gated registration, generic missions, separate admin login, and admin user-management permissions verified by automated tests. |
 | 2026-12-08 | Development run | `yash` | 49 passed, 0 failed | None recorded | Added and verified Pillow image validation, admin content CRUD, user search/filter/sort, frequently-incorrect question analytics, progress import, and AES-256-GCM encrypted backup export/restore. |
 | 2026-12-10 | Development run | `yash` | 53 passed, 0 failed | None recorded | Added and verified Teacher Dashboard, Class Dashboard, mission assignment, and Custom Game Creator (quiz, word puzzle, drag-and-drop) with server-side scoring and ledger integration. |
+| 2026-12-15 | Aditya Porwal (`S5 01–10 Dec`) | `yash` | 58 passed, 0 failed | None recorded | Added S5 encrypted backup dry-run verification (`POST /admin/backup/verify`), strict envelope byte-length checks, Pre-Restore verification UI, workflow spec ([ENCRYPTED_BACKUP_WORKFLOW.md](./ENCRYPTED_BACKUP_WORKFLOW.md)), and tamper/role-denial tests; Vite build (`1612` modules) passed. |
 
 ## Updating this tracker
 
